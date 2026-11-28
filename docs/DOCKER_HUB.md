@@ -1,0 +1,55 @@
+# Docker Hub 发布
+
+正式镜像仓库：[wstxwd007/subtitlehub](https://hub.docker.com/r/wstxwd007/subtitlehub)
+
+## 自动构建与推送
+
+`.github/workflows/docker-publish.yml` 在以下情况执行：
+
+- 推送到 `main`：构建 `linux/amd64` 和 `linux/arm64`，凭据已配置时推送 `main` 与 SHA 标签。
+- 推送 `v*` 版本标签：构建并推送版本标签（例如 `0.2.24`、`0.2`）以及 `latest`。
+- 可从 GitHub Actions 页面手动运行；手动运行不会覆盖 `latest`。
+
+Dockerfile 自身执行前端检查/测试、Go 测试和 `go vet`，发布工作流不会绕过这些门禁。构建使用 GitHub Actions BuildKit 缓存，并为镜像生成 SBOM 与 provenance。
+
+## 一次性配置 Docker Hub 凭据
+
+在 Docker Hub 创建一个仅用于 CI 推送的 Access Token，然后在 GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret 添加：
+
+| Secret | 内容 |
+| --- | --- |
+| `DOCKERHUB_USERNAME` | Docker Hub 用户名（本仓库预期为 `wstxwd007`） |
+| `DOCKERHUB_TOKEN` | Docker Hub Access Token，不是账户登录密码 |
+
+不要把 Access Token 写入源码、工作流文件或聊天消息。凭据未配置时，工作流仍会执行多架构构建，但会明确跳过推送并在 Actions Summary 提示。
+
+## 首次正式发布
+
+合并工作流后，配置上述两个 Secrets，再从项目源码目录执行：
+
+```powershell
+git pull origin main
+git tag v0.2.24
+git push origin v0.2.24
+```
+
+这会触发正式版本构建并发布 `0.2.24`、`0.2` 和 `latest` 标签。不要重复创建已存在的版本标签；发布前应确认该版本的 CI 全部通过。
+
+## 拉取与运行
+
+```bash
+docker pull wstxwd007/subtitlehub:0.2.24
+docker run -d \
+  --name subtitlehub \
+  --restart unless-stopped \
+  -p 19036:80 \
+  -e TZ=Asia/Shanghai \
+  -e PUID=1000 \
+  -e PGID=1000 \
+  -e UMASK=022 \
+  -v /path/to/subtitlehub-data:/data \
+  -v /path/to/media:/media \
+  wstxwd007/subtitlehub:0.2.24
+```
+
+请将宿主机媒体路径和 UID/GID 替换为 NAS 实际值，并持久保留 `/data`。
