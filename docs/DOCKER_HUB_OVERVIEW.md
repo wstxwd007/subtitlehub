@@ -79,6 +79,8 @@ For a pinned release, use an explicit tag such as `wstxwd007/subtitlehub:0.2.24`
 
 Available tags: https://hub.docker.com/r/wstxwd007/subtitlehub/tags
 
+Updating this Overview only synchronizes the repository description; it does not rebuild or redeploy the container image. Image publishing remains handled by the version-tag Docker release workflow.
+
 ## Important security notes
 
 - The administration UI/API is intended for a trusted home LAN and does not provide a login page by default.
