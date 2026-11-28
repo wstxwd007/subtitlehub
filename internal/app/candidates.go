@@ -90,6 +90,12 @@ func downloadEligibleCandidates(
 		downloadCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
 		file, err := download(downloadCtx, candidate.FileID, clientName)
 		cancel()
+		// The parent task may be canceled at the same time as a provider returns
+		// its own transport error. Never continue to another candidate once the
+		// caller has canceled, even if the provider error masks ctx cancellation.
+		if err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		if err == nil && validate != nil {
 			err = validate(candidate, file)
 		}
@@ -101,6 +107,8 @@ func downloadEligibleCandidates(
 		var timelineErr *timelineCandidateError
 		if errors.As(err, &timelineErr) {
 			reason = "timeline_reject"
+		} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			reason = "task_canceled"
 		}
 		attempts = append(attempts, candidateAttempt{
 			Candidate: candidate, Provider: candidate.Provider, ProviderName: candidate.ProviderName,
@@ -108,7 +116,7 @@ func downloadEligibleCandidates(
 			MatchGrade: candidate.MatchGrade, ReleaseFitLevel: candidate.ReleaseFitLevel,
 			Message: err.Error(), Reason: reason, ProviderWide: providerWide,
 		})
-		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		if ctx.Err() != nil {
 			return model.DownloadedFile{}, model.SearchResult{}, attempts, ctx.Err()
 		}
 		if providerWide {
