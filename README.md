@@ -361,7 +361,8 @@ docker run -d \
 也可以先修改 `docker-compose.yml` 中的媒体路径，再执行：
 
 ~~~bash
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ~~~
 
 ## 从旧版本升级
@@ -453,17 +454,11 @@ The.Last.of.Us.S01E03.zh-CN.ass
 - 删除是永久文件操作，执行前必须在浏览器确认。服务端会再次验证媒体根目录、视频关联、同目录同名关系、普通文件及符号链接状态，不能通过请求删除任意路径。
 - `.idx`/`.sub` 会作为一组处理。删除后下载历史保留并标记为已删除，影片会进入增量刷新和重新匹配范围。
 
-## 多架构发布
+## Docker Hub 多架构发布
 
-~~~bash
-docker buildx build \
-  --platform linux/amd64,linux/arm64 \
-  --build-arg APP_VERSION=0.2.24 \
-  -t wstxwd007/subtitlehub:0.2.24 \
-  -t wstxwd007/subtitlehub:latest \
-  --push .
-~~~
+正式发布流程、GitHub Actions Secrets 配置、版本标签和拉取命令见 [Docker Hub 发布说明](docs/DOCKER_HUB.md)。
 
+镜像目标为 `wstxwd007/subtitlehub`，支持 `linux/amd64` 与 `linux/arm64`。版本标签推送后由 GitHub Actions 自动构建并发布；只有正式版本标签会更新 `latest`。
 ## 开发
 
 正式验证使用 Go 1.26、Node.js 24、SQLite 开发库和 C 编译器。
