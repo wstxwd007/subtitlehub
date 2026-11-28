@@ -1,8 +1,7 @@
 services:
   subtitlehub:
-    build:
-      context: .
-    image: wstxwd007/subtitlehub:0.2.24
+    image: wstxwd007/subtitlehub:latest
+    pull_policy: always
     container_name: subtitlehub
     restart: unless-stopped
     ports:
