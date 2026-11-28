@@ -1,0 +1,86 @@
+name: GitHub Release
+
+on:
+  # Bootstrap a release record for the already-published latest version when
+  # this workflow is first added. Later releases are driven by successful
+  # Docker Hub tag builds below.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/github-release.yml
+  workflow_run:
+    workflows: ["Docker Hub"]
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    name: Create verified GitHub Release
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve and verify version tag
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            tag="$RUN_TAG"
+          else
+            tag="$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)"
+          fi
+
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "No valid stable version tag found: $tag" >&2
+            exit 1
+          fi
+
+          git rev-parse -q --verify "refs/tags/$tag" >/dev/null
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            successful_runs="$(gh run list \
+              --workflow .github/workflows/docker-publish.yml \
+              --branch "$tag" \
+              --event push \
+              --limit 20 \
+              --json status,conclusion \
+              --jq '[.[] | select(.status == "completed" and .conclusion == "success")] | length')"
+            if [[ "$successful_runs" -lt 1 ]]; then
+              echo "No successful Docker Hub tag build found for $tag" >&2
+              exit 1
+            fi
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release if missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG already exists; leaving it unchanged."
+          else
+            gh release create "$TAG" \
+              --verify-tag \
+              --title "SubtitleHub $TAG" \
+              --generate-notes
+          fi
