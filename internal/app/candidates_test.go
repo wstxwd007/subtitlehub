@@ -273,3 +273,39 @@ func TestAutomaticDownloadThresholdUsesAnyQualifiedCandidate(t *testing.T) {
 		t.Fatalf("highest-score provider must be independent of download order: got %q want assrt", provider)
 	}
 }
+
+
+func TestDownloadEligibleCandidatesStopWhenParentCanceledEvenIfProviderMasksCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	attempted := 0
+	_, _, attempts, err := downloadEligibleCandidates(
+		ctx,
+		[]model.SearchResult{
+			{Provider: "subhd", FileID: 1},
+			{Provider: "assrt", FileID: 2},
+		},
+		"scanner",
+		5,
+		func(_ context.Context, fileID int64, _ string) (model.DownloadedFile, error) {
+			attempted++
+			if fileID == 1 {
+				cancel()
+				// Simulate an adapter that returns its own error while the
+				// caller cancellation races with the in-flight request.
+				return model.DownloadedFile{}, errors.New("connection reset by peer")
+			}
+			return model.DownloadedFile{Name: "unexpected.srt", Content: []byte("unexpected")}, nil
+		},
+		nil,
+	)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected parent cancellation, got %v", err)
+	}
+	if attempted != 1 {
+		t.Fatalf("download continued after parent cancellation: attempted=%d", attempted)
+	}
+	if len(attempts) != 0 {
+		t.Fatalf("canceled task should not record provider failure attempts: %+v", attempts)
+	}
+}
