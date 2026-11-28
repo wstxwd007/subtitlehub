@@ -68,7 +68,7 @@ SubtitleHub needs write permission on media directories where downloaded or uplo
 
 ## Updating
 
-The `latest` tag is updated by a successful version-tag release. To pull and recreate the container with the latest image:
+The `latest` tag follows successful application-source builds on `main` and successful version-tag releases. Documentation-only changes do not rebuild the image. To pull and recreate the container with the latest image:
 
 ```bash
 docker compose pull
@@ -79,7 +79,7 @@ For a pinned release, use an explicit tag such as `wstxwd007/subtitlehub:0.2.24`
 
 Available tags: https://hub.docker.com/r/wstxwd007/subtitlehub/tags
 
-Updating this Overview only synchronizes the repository description; it does not rebuild or redeploy the container image. Image publishing remains handled by the version-tag Docker release workflow.
+Updating this Overview only synchronizes the repository description; it does not rebuild or redeploy the container image. Application-source changes on `main` and version tags are handled by the Docker publishing workflow.
 
 ## Important security notes
 
