@@ -1,0 +1,9 @@
+/subtitlehub
+/.build/
+/web/node_modules/
+/web/.svelte-kit/
+*.db
+*.db-shm
+*.db-wal
+*.log
+.DS_Store

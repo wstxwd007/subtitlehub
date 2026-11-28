@@ -1,0 +1,1041 @@
+openapi: 3.1.0
+info:
+  title: SubtitleHub Administration API
+  version: 0.2.24
+  description: Local administration API for the SubtitleHub NAS subtitle manager.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://nas-ip:19036
+    description: Replace with the local SubtitleHub address.
+security: []
+tags:
+  - name: Service
+  - name: Administration
+  - name: Media
+paths:
+  /healthz:
+    get:
+      tags: [Service]
+      summary: Health check
+      operationId: health
+      responses:
+        "200":
+          description: Service is healthy.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service, version, web_bundle, time]
+                properties:
+                  status: { const: ok }
+                  service: { const: subtitlehub }
+                  version: { type: string }
+                  web_bundle: { type: string, description: Fingerprinted embedded JavaScript filename }
+                  time: { type: string, format: date-time }
+  /api/admin/overview:
+    get:
+      tags: [Administration]
+      summary: Read runtime counters, provider status and recent tasks
+      operationId: adminOverview
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+  /api/admin/config:
+    get:
+      tags: [Administration]
+      summary: Read configuration
+      operationId: getConfig
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+    put:
+      tags: [Administration]
+      summary: Save configuration and reload providers
+      operationId: updateConfig
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Config"
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "400": { $ref: "#/components/responses/AdminError" }
+  /api/admin/search:
+    post:
+      tags: [Administration]
+      summary: Search enabled providers and return graded results
+      operationId: adminSearch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchRequest"
+      responses:
+        "200":
+          description: Search completed, including zero results or partial provider failures.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "400": { $ref: "#/components/responses/AdminError" }
+  /api/admin/media:
+    get:
+      tags: [Media]
+      summary: Return the most recent cached media index immediately
+      operationId: adminMediaLibrary
+      responses:
+        "200":
+          description: Media library snapshot.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: "#/components/schemas/MediaLibrary" }
+  /api/admin/media/refresh:
+    get:
+      tags: [Media]
+      summary: Read background media-index refresh progress
+      operationId: adminMediaRefreshStatus
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+    post:
+      tags: [Media]
+      summary: Start an incremental or full background media-index refresh
+      operationId: adminMediaRefresh
+      parameters:
+        - in: query
+          name: full
+          required: false
+          schema: { type: boolean, default: false }
+      responses:
+        "202": { $ref: "#/components/responses/AdminSuccess" }
+  /api/admin/directories:
+    get:
+      tags: [Media]
+      summary: Browse container directories allowed by the media folder picker
+      operationId: adminDirectories
+      parameters:
+        - in: query
+          name: path
+          required: false
+          schema: { type: string }
+          description: Absolute directory path. Empty starts at /media or an available configured root.
+      responses:
+        "200":
+          description: Immediate child directories.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: "#/components/schemas/DirectoryListing" }
+        "400": { $ref: "#/components/responses/AdminError" }
+  /api/admin/media/image:
+    get:
+      tags: [Media]
+      summary: Read a local artwork file inside a configured media root
+      operationId: adminMediaImage
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Local JPG, JPEG, PNG or WebP artwork (maximum 25 MiB).
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        "404": { $ref: "#/components/responses/AdminError" }
+  /api/admin/media/bluray/select-playlist:
+    post:
+      tags: [Media]
+      summary: Select an indexed Blu-ray main playlist after validating its references
+      operationId: selectBlurayPlaylist
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [media_id, playlist_id]
+              properties:
+                media_id: { type: string }
+                playlist_id: { type: string, pattern: '^[0-9]{5}$' }
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "422": { $ref: "#/components/responses/AdminError" }
+  /api/admin/media/download:
+    post:
+      tags: [Media]
+      summary: Try scored candidates with provider fallback and save the first successful subtitle beside one video
+      operationId: adminMediaDownload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaDownloadRequest"
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "422": { $ref: "#/components/responses/AdminError" }
+  /api/admin/media/save:
+    post:
+      tags: [Media]
+      summary: Save a selected search result beside one video
+      operationId: adminMediaSave
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaSaveRequest"
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "400": { $ref: "#/components/responses/AdminError" }
+        "422": { $ref: "#/components/responses/AdminError" }
+  /api/admin/media/upload:
+    post:
+      tags: [Media]
+      summary: Upload a local subtitle for one video or batch-map subtitles to a series
+      operationId: adminMediaUpload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [video_path, files]
+              properties:
+                video_path: { type: string }
+                scope: { type: string, enum: [video, series], default: video }
+                language: { type: string, enum: [zh-CN, ze, zh-TW, zh], default: zh-CN }
+                force: { type: boolean, default: false }
+                files:
+                  type: array
+                  maxItems: 100
+                  items: { type: string, format: binary }
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "400": { $ref: "#/components/responses/AdminError" }
+        "422": { $ref: "#/components/responses/AdminError" }
+  /api/admin/media/ignore:
+    post:
+      tags: [Media]
+      summary: Ignore or restore one movie or an entire TV/anime series
+      operationId: adminMediaIgnore
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaIgnoreRequest"
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "400": { $ref: "#/components/responses/AdminError" }
+  /api/admin/media/browser-event:
+    post:
+      tags: [Media]
+      summary: Record a correlated media-browser navigation, state or render diagnostic event
+      operationId: adminMediaBrowserEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event, nav_id]
+              additionalProperties: false
+              properties:
+                event: { type: string, enum: [nav, state, render] }
+                nav_id: { type: string, maxLength: 80 }
+                title: { type: string, maxLength: 160 }
+                from: { type: string }
+                to: { type: string }
+                current_path: { type: string }
+                catalog_items: { type: integer, minimum: 0 }
+                scope_items: { type: integer, minimum: 0 }
+                filtered_items: { type: integer, minimum: 0 }
+                scope_units: { type: integer, minimum: 0 }
+                folders: { type: integer, minimum: 0 }
+                active_units: { type: integer, minimum: 0 }
+                groups: { type: integer, minimum: 0 }
+                expected_cards: { type: integer, minimum: 0 }
+                operation_cards: { type: integer, minimum: 0 }
+                inconsistent: { type: boolean }
+                candidates:
+                  type: array
+                  maxItems: 12
+                  items:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      path: { type: string }
+                      directory_path: { type: string }
+                      anchor_path: { type: string }
+                      kind: { type: string, enum: [movie, episode] }
+                      media_id: { type: string }
+                      series_key: { type: string }
+      responses:
+        "202": { $ref: "#/components/responses/AdminSuccess" }
+        "400": { $ref: "#/components/responses/AdminError" }
+  /api/admin/ui/render-error:
+    post:
+      tags: [Administration]
+      summary: Record one sanitized component render failure without interrupting the page
+      operationId: adminUIRenderError
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [section, entity_id, message]
+              additionalProperties: false
+              properties:
+                section: { type: string, maxLength: 40 }
+                entity_id: { type: string, maxLength: 240 }
+                message: { type: string, maxLength: 500 }
+      responses:
+        "202": { $ref: "#/components/responses/AdminSuccess" }
+        "400": { $ref: "#/components/responses/AdminError" }
+  /api/admin/subtitles:
+    get:
+      tags: [Media]
+      summary: List external subtitle files associated with the current media index
+      operationId: adminSubtitleInventory
+      responses:
+        "200":
+          description: External subtitle inventory with source and score metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data: { $ref: "#/components/schemas/SubtitleInventory" }
+  /api/admin/subtitles/delete:
+    post:
+      tags: [Media]
+      summary: Permanently delete external subtitles that are still associated with indexed videos
+      operationId: adminSubtitleDelete
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              additionalProperties: false
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { $ref: "#/components/schemas/SubtitleDeleteTarget" }
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "400": { $ref: "#/components/responses/AdminError" }
+  /api/admin/download:
+    post:
+      tags: [Administration]
+      summary: Save a selected result to /data/downloads
+      operationId: adminDownload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_id]
+              additionalProperties: false
+              properties:
+                file_id: { type: integer }
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "502": { $ref: "#/components/responses/AdminError" }
+  /api/admin/scan:
+    post:
+      tags: [Media]
+      summary: Start a media scan
+      operationId: startScan
+      responses:
+        "202": { $ref: "#/components/responses/AdminSuccess" }
+        "409": { $ref: "#/components/responses/AdminError" }
+  /api/admin/tasks:
+    get:
+      tags: [Administration]
+      summary: List task history
+      operationId: tasks
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string, enum: [all, running, success, partial, failed] }
+        - in: query
+          name: scope
+          schema: { type: string, enum: [latest-scan] }
+      responses:
+        "200":
+          description: Task history. Empty history is always returned as an empty array.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Task" }
+  /api/admin/downloads:
+    get:
+      tags: [Administration]
+      summary: List download history
+      operationId: downloads
+      responses:
+        "200":
+          description: Download history. Empty history is always returned as an empty array.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, data]
+                properties:
+                  ok: { const: true }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/DownloadRecord" }
+  /api/admin/providers/test:
+    post:
+      tags: [Administration]
+      summary: Test search and account-auth capabilities without consuming a subtitle download
+      operationId: testProviders
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+  /api/admin/providers/{id}/test:
+    post:
+      tags: [Administration]
+      summary: Test one provider without consuming a subtitle download
+      operationId: testProvider
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "404": { $ref: "#/components/responses/AdminError" }
+components:
+  responses:
+    AdminSuccess:
+      description: Successful administration response.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok, data]
+            properties:
+              ok: { const: true }
+              data: {}
+    AdminError:
+      description: Administration error.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok, error]
+            properties:
+              ok: { const: false }
+              error: { type: string }
+  schemas:
+    Config:
+      type: object
+      required: [settings, providers]
+      additionalProperties: false
+      properties:
+        settings:
+          type: object
+          required: [media_roots, manual_only_directories, auto_download_chinese_movies, auto_download_series]
+          properties:
+            minimum_match_grade: { type: string, enum: [s, a, b, c], default: a }
+            minimum_score: { type: integer, minimum: 1, maximum: 100, deprecated: true, description: Legacy configuration compatibility value. }
+            media_roots:
+              type: array
+              items: { type: string }
+              description: Explicit absolute media directories. / and /media are rejected as overly broad scan roots.
+            manual_only_directories:
+              type: array
+              items: { type: string }
+              description: Absolute media directories excluded from scheduled automatic downloads.
+            auto_download_chinese_movies:
+              type: boolean
+              description: Allow categorized Chinese movie directories in scheduled automatic downloads.
+            auto_download_series:
+              type: boolean
+              description: Allow TV and anime episodes in scheduled automatic downloads.
+            detect_embedded_subtitles:
+              type: boolean
+              description: Use ffprobe to inspect selectable embedded subtitle streams.
+            skip_embedded_chinese:
+              type: boolean
+              description: Skip automatic downloads when a selectable embedded Chinese stream exists.
+          additionalProperties: true
+        providers:
+          type: object
+          properties:
+            subhd:
+              $ref: "#/components/schemas/SubHDSettings"
+            opensubtitles:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                base_url: { type: string }
+                api_key:
+                  type: string
+                  description: Required for search.
+                username:
+                  type: string
+                  description: Required together with password for automatic downloads.
+                password:
+                  type: string
+                  description: Required together with username for automatic downloads.
+              additionalProperties: true
+            search_order:
+              type: array
+              items: { type: string }
+            download_order:
+              type: array
+              items: { type: string }
+            removed_providers:
+              type: array
+              items:
+                type: string
+                enum: [subhd, assrt, opensubtitles]
+              description: Built-in provider IDs removed from this installation.
+            custom:
+              type: array
+              items:
+                $ref: "#/components/schemas/CustomProviderSettings"
+          additionalProperties: true
+    SearchRequest:
+      type: object
+      required: [query]
+      additionalProperties: false
+      properties:
+        query: { type: string, minLength: 3 }
+        video_path:
+          type: string
+          description: Optional validated media path. When present, the backend enriches the request with a cached MovieHash.
+        languages: { type: string }
+        season_number: { type: integer }
+        episode_number: { type: integer }
+        year: { type: integer }
+        imdb_id: { type: string }
+        tmdb_id: { type: string }
+        media_kind: { type: string, enum: [movie, episode] }
+        series_imdb_id: { type: string }
+        series_tmdb_id: { type: string }
+        episode_imdb_id: { type: string }
+        episode_tmdb_id: { type: string }
+        moviehash: { type: string }
+        type: { type: string }
+        page: { type: integer }
+        hearing_impaired: { type: string }
+        machine_translated: { type: string }
+        ai_translated: { type: string }
+    SearchResult:
+      type: object
+      required: [provider, title, file_name, format, language, score, score_reasons, match_grade, match_grade_reasons, release_fit_level, identity_fit, release_fit]
+      properties:
+        file_id: { type: integer, format: int64 }
+        provider: { type: string }
+        provider_name: { type: string }
+        title: { type: string }
+        release: { type: string }
+        file_name: { type: string }
+        format: { type: string }
+        language: { type: string }
+        score: { type: integer, deprecated: true }
+        score_reasons:
+          type: array
+          items: { type: string }
+        match_grade: { type: string, enum: [s, a, b, c, reject] }
+        match_grade_reasons:
+          type: array
+          items: { type: string }
+        release_fit_level: { type: string, enum: [exact, good, compatible, unknown, mixed, conflict] }
+        match_method:
+          type: string
+          enum: [moviehash, imdb, tmdb, title]
+        identity_fit:
+          type: object
+          required: [title, title_strength, title_similarity, imdb, tmdb, year, season, episode, strong_conflict]
+          properties:
+            title: { type: string, enum: [similar, none, unknown] }
+            title_strength: { type: string, enum: [exact, high, medium, low, none, unknown] }
+            title_similarity: { type: integer, minimum: 0, maximum: 100 }
+            imdb: { type: string, enum: [exact, conflict, unknown] }
+            tmdb: { type: string, enum: [exact, conflict, unknown] }
+            year: { type: string, enum: [exact, conflict, unknown] }
+            season: { type: string, enum: [exact, conflict, unknown] }
+            episode: { type: string, enum: [exact, conflict, unknown] }
+            strong_conflict: { type: boolean }
+        release_fit:
+          type: object
+          required: [source, resolution, release_group]
+          properties:
+            source: { type: string, enum: [exact, family, conflict, unknown] }
+            resolution: { type: string, enum: [exact, conflict, unknown] }
+            release_group: { type: string, enum: [exact, different, unknown] }
+            edition: { type: string, enum: [exact, conflict, unknown] }
+    SearchResponse:
+      type: object
+      required: [ok, data]
+      properties:
+        ok: { const: true }
+        data:
+          type: object
+          required: [results, provider_errors, provider_names, minimum_score, minimum_match_grade]
+          properties:
+            results:
+              type: array
+              items: { $ref: "#/components/schemas/SearchResult" }
+            provider_errors:
+              type: object
+              additionalProperties: { type: string }
+            provider_names:
+              type: object
+              additionalProperties: { type: string }
+            minimum_score: { type: integer, minimum: 1, maximum: 100, deprecated: true }
+            minimum_match_grade: { type: string, enum: [s, a, b, c] }
+    Task:
+      type: object
+      required: [id, type, status, target, message, started_at, match_grade_reasons]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [scan, download, media-download, upload] }
+        status: { type: string, enum: [running, success, partial, failed] }
+        target: { type: string }
+        message: { type: string }
+        provider: { type: string }
+        provider_name_snapshot: { type: string }
+        provider_type: { type: string }
+        match_grade: { type: string, enum: [s, a, b, c, reject] }
+        release_fit_level: { type: string, enum: [exact, good, compatible, unknown, mixed, conflict] }
+        score: { type: integer, deprecated: true }
+        identity_fit: { $ref: "#/components/schemas/SearchResult/properties/identity_fit" }
+        release_fit: { $ref: "#/components/schemas/SearchResult/properties/release_fit" }
+        match_grade_reasons:
+          type: array
+          items: { type: string }
+        occurrences: { type: integer, minimum: 0 }
+        targets:
+          type: array
+          items: { type: string }
+        scan_id: { type: string }
+        category: { type: string }
+        summary: { $ref: "#/components/schemas/TaskSummary" }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    TaskSummary:
+      type: object
+      description: Optional structured metrics for new tasks; old tasks may contain only message.
+      properties:
+        indexed: { type: integer, minimum: 0 }
+        processed: { type: integer, minimum: 0 }
+        manual_only: { type: integer, minimum: 0 }
+        external_chinese: { type: integer, minimum: 0 }
+        embedded_chinese: { type: integer, minimum: 0 }
+        missing: { type: integer, minimum: 0 }
+        deferred: { type: integer, minimum: 0 }
+        ignored: { type: integer, minimum: 0 }
+        matched: { type: integer, minimum: 0 }
+        downloaded: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        uploaded: { type: integer, minimum: 0 }
+        unmatched: { type: integer, minimum: 0 }
+    DownloadRecord:
+      type: object
+      required: [id, file_id, provider, name, client, created_at]
+      properties:
+        id: { type: string }
+        file_id: { type: integer, format: int64 }
+        provider: { type: string }
+        provider_name_snapshot: { type: string }
+        provider_type: { type: string }
+        name: { type: string }
+        saved_path: { type: string }
+        video_path: { type: string }
+        match_grade: { type: string, enum: [s, a, b, c, reject] }
+        release_fit_level: { type: string, enum: [exact, good, compatible, unknown, mixed, conflict] }
+        score: { type: integer, deprecated: true }
+        identity_fit: { $ref: "#/components/schemas/SearchResult/properties/identity_fit" }
+        release_fit: { $ref: "#/components/schemas/SearchResult/properties/release_fit" }
+        client: { type: string }
+        created_at: { type: string, format: date-time }
+        deleted_at: { type: string, format: date-time }
+    MediaLibrary:
+      type: object
+      required: [roots, items, total_videos, with_subtitle, with_chinese_subtitle, with_embedded_chinese, missing_chinese, manual_only_videos, auto_eligible_videos, ignored_videos, truncated, scanned_at, embedded_detection_enabled, index_ready, index_stale, refreshing, refresh]
+      properties:
+        roots:
+          type: array
+          items: { type: object }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        total_videos: { type: integer }
+        with_subtitle: { type: integer }
+        with_chinese_subtitle: { type: integer }
+        with_embedded_chinese: { type: integer }
+        missing_chinese:
+          type: integer
+          description: Count where neither an external nor a selectable embedded Chinese subtitle exists.
+        manual_only_videos: { type: integer }
+        auto_eligible_videos: { type: integer }
+        ignored_videos: { type: integer }
+        truncated: { type: boolean }
+        scanned_at: { type: string, format: date-time }
+        embedded_detection_enabled: { type: boolean }
+        embedded_detection_error: { type: string }
+        index_ready: { type: boolean }
+        index_stale: { type: boolean }
+        refreshing: { type: boolean }
+        refresh: { $ref: "#/components/schemas/MediaRefreshStatus" }
+    MediaRefreshStatus:
+      type: object
+      required: [running, full, phase, discovered, processed, added, updated, reused, removed]
+      properties:
+        running: { type: boolean }
+        full: { type: boolean }
+        phase: { type: string, description: "空字符串表示尚未执行；其余常见值为 inventory、metadata、saving、complete、error。" }
+        discovered: { type: integer }
+        processed: { type: integer }
+        added: { type: integer }
+        updated: { type: integer }
+        reused: { type: integer }
+        removed: { type: integer }
+        error: { type: string }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    BlurayPlaylistCandidate:
+      type: object
+      required: [id, duration_seconds, clip_count, multi_angle]
+      properties:
+        id: { type: string, pattern: '^[0-9]{5}$' }
+        duration_seconds: { type: integer, format: int64 }
+        clip_count: { type: integer, maximum: 1024 }
+        multi_angle: { type: boolean }
+    MediaItem:
+      type: object
+      required: [path, root, relative_path, directory, directory_path, kind, name, title, subtitles, has_subtitle, has_chinese_subtitle, category, manual_only]
+      properties:
+        container_kind: { type: string, enum: [file, bluray_bdmv] }
+        disc_path: { type: string }
+        playlist_path: { type: string }
+        selected_playlist_id: { type: string }
+        playlist_selection_status: { type: string, enum: [selected, ambiguous, unavailable] }
+        playlist_candidates:
+          type: array
+          maxItems: 512
+          items: { $ref: "#/components/schemas/BlurayPlaylistCandidate" }
+        clip_paths:
+          type: array
+          maxItems: 1024
+          items: { type: string }
+        movie_hash_eligible: { type: boolean }
+        disc_diagnostic: { type: string }
+        id: { type: string }
+        media_id: { type: string }
+        path: { type: string }
+        root: { type: string }
+        relative_path: { type: string }
+        directory: { type: string }
+        directory_path: { type: string }
+        kind: { type: string, enum: [movie, episode] }
+        series_key: { type: string }
+        series_title: { type: string }
+        name: { type: string }
+        title: { type: string }
+        original_title: { type: string }
+        season: { type: integer }
+        episode: { type: integer }
+        duration_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Ordinary files use rounded ffprobe duration; BDMV uses summed selected PlayItem OUT-IN intervals at 45 kHz, never the sum of physical container durations. Zero or absent means unknown.
+        subtitles:
+          type: array
+          items: { $ref: "#/components/schemas/MediaSubtitle" }
+        has_subtitle: { type: boolean }
+        has_chinese_subtitle: { type: boolean }
+        embedded_subtitles:
+          type: array
+          items: { $ref: "#/components/schemas/EmbeddedSubtitleStream" }
+        has_embedded_subtitle: { type: boolean }
+        has_embedded_chinese_subtitle: { type: boolean }
+        embedded_detection: { type: string }
+        ignored: { type: boolean }
+        ignore_scope: { type: string, enum: [video, series] }
+        category: { type: string, enum: [movie, chinese_movie, tv, anime] }
+        manual_only: { type: boolean }
+        imdb_id: { type: string }
+        tmdb_id: { type: string }
+        metadata_source: { type: string }
+        overview: { type: string }
+        tagline: { type: string }
+        genres:
+          type: array
+          items: { type: string }
+        rating: { type: number }
+        runtime: { type: integer }
+        premiered: { type: string }
+        episode_title: { type: string }
+        episode_overview: { type: string }
+        poster_path: { type: string }
+        backdrop_path: { type: string }
+    MediaSubtitle:
+      type: object
+      required: [name, path, format, language, chinese, detection, size_bytes, modified_at]
+      properties:
+        name: { type: string }
+        path: { type: string }
+        format: { type: string }
+        language: { type: string }
+        chinese: { type: boolean }
+        detection:
+          type: string
+          description: Human-readable basis such as filename marker or sampled subtitle content encoding.
+        size_bytes: { type: integer, format: int64 }
+        modified_at: { type: string, format: date-time }
+    SubtitleInventory:
+      type: object
+      required: [items, total, chinese, managed, uploaded, low_score, unknown_score, minimum_score, minimum_match_grade, index_ready, index_refreshing]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SubtitleInventoryItem" }
+        total: { type: integer }
+        chinese: { type: integer }
+        managed: { type: integer }
+        uploaded: { type: integer }
+        low_score: { type: integer }
+        unknown_score: { type: integer }
+        minimum_score: { type: integer, deprecated: true }
+        minimum_match_grade: { type: string, enum: [s, a, b, c] }
+        index_ready: { type: boolean }
+        index_refreshing: { type: boolean }
+    SubtitleInventoryItem:
+      type: object
+      required: [id, video_id, media_id, video_path, video_title, subtitle_path, name, format, language, chinese, detection, size_bytes, modified_at, source, managed, score_known, can_delete]
+      properties:
+        id: { type: string }
+        video_id: { type: string }
+        media_id: { type: string }
+        video_path: { type: string }
+        video_title: { type: string }
+        series_title: { type: string }
+        season: { type: integer }
+        episode: { type: integer }
+        subtitle_path: { type: string }
+        name: { type: string }
+        format: { type: string }
+        language: { type: string }
+        chinese: { type: boolean }
+        detection: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        modified_at: { type: string, format: date-time }
+        source: { type: string, enum: [external, download, upload] }
+        managed: { type: boolean }
+        provider: { type: string }
+        provider_name: { type: string }
+        provider_type: { type: string }
+        match_grade: { type: string, enum: [s, a, b, c, reject] }
+        release_fit_level: { type: string, enum: [exact, good, compatible, unknown, mixed, conflict] }
+        score: { type: integer, deprecated: true }
+        score_known: { type: boolean }
+        download_record_id: { type: string }
+        downloaded_at: { type: string, format: date-time }
+        can_delete: { type: boolean }
+    SubtitleDeleteTarget:
+      type: object
+      required: [video_path, subtitle_path]
+      additionalProperties: false
+      properties:
+        video_path: { type: string }
+        subtitle_path: { type: string }
+    EmbeddedSubtitleStream:
+      type: object
+      required: [index, codec, language, title, chinese]
+      properties:
+        index: { type: integer }
+        codec: { type: string }
+        language: { type: string }
+        title: { type: string }
+        chinese: { type: boolean }
+    SubHDSettings:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        base_url: { type: string, format: uri }
+        mirror_urls:
+          type: array
+          items: { type: string, format: uri }
+        cookie:
+          type: string
+          description: Optional browser cookie; stored locally and never logged.
+        request_interval_seconds: { type: integer, minimum: 2, maximum: 60 }
+        timeout_seconds: { type: integer, minimum: 5, maximum: 300 }
+        cooldown_seconds: { type: integer, minimum: 30, maximum: 3600 }
+    CustomProviderSettings:
+      type: object
+      required: [id, name, type, enabled, base_url]
+      properties:
+        id:
+          type: string
+          description: Stable unique identifier; never derived from the editable display name.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: User-editable display name.
+        type: { type: string, enum: [subhd, assrt, opensubtitles] }
+        enabled: { type: boolean }
+        base_url: { type: string }
+        mirror_urls:
+          type: array
+          items: { type: string }
+        cookie: { type: string }
+        request_interval_seconds: { type: integer }
+        timeout_seconds: { type: integer, minimum: 5, maximum: 300 }
+        cooldown_seconds: { type: integer }
+        token: { type: string }
+        api_key: { type: string }
+        username: { type: string }
+        password: { type: string }
+    MediaIgnoreRequest:
+      type: object
+      required: [video_path, ignored]
+      additionalProperties: false
+      properties:
+        video_path: { type: string }
+        ignored: { type: boolean }
+    ProviderStatus:
+      type: object
+      required:
+        - id
+        - state
+        - message
+        - search_healthy
+        - search_message
+        - auth_healthy
+        - auth_verified
+        - auth_message
+        - link_healthy
+        - link_verified
+        - link_message
+        - file_healthy
+        - file_verified
+        - file_message
+      properties:
+        id: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        configured: { type: boolean }
+        download_configured: { type: boolean }
+        healthy: { type: boolean }
+        state: { type: string, enum: [healthy, degraded, unavailable, unchecked, unconfigured, disabled] }
+        message: { type: string }
+        search_healthy: { type: boolean }
+        search_message: { type: string }
+        search_checked_at: { type: string, format: date-time }
+        download_healthy: { type: boolean }
+        download_verified: { type: boolean }
+        download_message: { type: string }
+        download_checked_at: { type: string, format: date-time }
+        auth_healthy: { type: boolean, description: Authentication or credential stage; unsupported capabilities report not applicable. }
+        auth_verified: { type: boolean }
+        auth_message: { type: string }
+        auth_checked_at: { type: string, format: date-time }
+        link_healthy: { type: boolean, description: Download-link stage when the provider has one. }
+        link_verified: { type: boolean }
+        link_message: { type: string }
+        link_checked_at: { type: string, format: date-time }
+        file_healthy: { type: boolean, description: Actual subtitle file retrieval stage. }
+        file_verified: { type: boolean }
+        file_message: { type: string }
+        file_checked_at: { type: string, format: date-time }
+        checked_at: { type: string, format: date-time }
+        last_success_at:
+          type: string
+          format: date-time
+          description: Last successful real provider request or manual check in the current process.
+        last_failure_at:
+          type: string
+          format: date-time
+          description: Last provider-wide temporary failure observed in the current process.
+        failure_since:
+          type: string
+          format: date-time
+          description: Start of the current continuous provider failure window.
+        retry_at:
+          type: string
+          format: date-time
+          description: Earliest automatic retry time while the in-memory circuit is open.
+        consecutive_failures:
+          type: integer
+          minimum: 0
+          description: Consecutive provider-wide failures in the current process.
+    DirectoryListing:
+      type: object
+      required: [roots, current, entries]
+      properties:
+        roots:
+          type: array
+          items:
+            type: object
+            required: [name, path]
+            properties:
+              name: { type: string }
+              path: { type: string }
+        current: { type: string }
+        parent: { type: string }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [name, path, has_children]
+            properties:
+              name: { type: string }
+              path: { type: string }
+              has_children: { type: boolean }
+    MediaDownloadRequest:
+      type: object
+      required: [video_path]
+      additionalProperties: false
+      properties:
+        video_path:
+          type: string
+          description: Absolute container path returned by /api/admin/media.
+        force: { type: boolean, default: false }
+    MediaSaveRequest:
+      type: object
+      required: [video_path, file_id]
+      additionalProperties: false
+      properties:
+        video_path:
+          type: string
+          description: Absolute container path returned by /api/admin/media.
+        file_id: { type: integer }
+        force: { type: boolean, default: false }

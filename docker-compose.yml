@@ -1,0 +1,18 @@
+services:
+  subtitlehub:
+    build:
+      context: .
+    image: wstxwd007/subtitlehub:0.2.24
+    container_name: subtitlehub
+    restart: unless-stopped
+    ports:
+      - "19036:80"
+    environment:
+      TZ: Asia/Shanghai
+      PUID: "1000"
+      PGID: "1000"
+      UMASK: "022"
+      SUBTITLEHUB_LISTEN: ":80"
+    volumes:
+      - ./data:/data
+      - /path/to/media:/media

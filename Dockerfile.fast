@@ -1,0 +1,31 @@
+FROM alpine:3.23
+
+RUN apk add --no-cache \
+      7zip \
+      ca-certificates \
+      ffmpeg \
+      musl-utils \
+      sqlite-libs \
+      su-exec \
+      tzdata \
+      uchardet && \
+    addgroup -S subtitlehub && adduser -S -D -H -G subtitlehub subtitlehub
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY healthcheck.sh /usr/local/bin/healthcheck.sh
+RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh
+COPY subtitlehub /usr/local/bin/subtitlehub
+RUN chmod 0755 /usr/local/bin/subtitlehub
+ARG APP_VERSION=0.2.24
+LABEL org.opencontainers.image.title="SubtitleHub" \
+      org.opencontainers.image.version="${APP_VERSION}"
+ENV TZ=Asia/Shanghai \
+    PUID=1000 \
+    PGID=1000 \
+    UMASK=022 \
+    SUBTITLEHUB_DATA_DIR=/data \
+    SUBTITLEHUB_LISTEN=:80
+VOLUME ["/data", "/media"]
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+  CMD ["/usr/local/bin/healthcheck.sh"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

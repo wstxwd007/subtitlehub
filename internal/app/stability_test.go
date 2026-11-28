@@ -1,0 +1,255 @@
+package app
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wstxwd007/subtitlehub/internal/model"
+)
+
+func stabilityTestLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func TestCachedMediaLibraryReturnsDeepSnapshotDuringConcurrentUpdates(t *testing.T) {
+	application := &App{logger: stabilityTestLogger()}
+	application.mediaIndex = mediaIndexSnapshot{
+		Version: mediaIndexVersion,
+		Library: MediaLibrary{IndexReady: true, Roots: []MediaRootStatus{{Path: "/media", Available: true}}, Items: []MediaItem{{
+			Path: "/media/Movie.mkv", Root: "/media", Genres: []string{"Drama"},
+			Subtitles: []MediaSubtitleInfo{{Name: "Movie.zh.srt", Path: "/media/Movie.zh.srt"}},
+			EmbeddedSubtitles: []model.EmbeddedSubtitleStream{{Index: 1, Language: "zho"}},
+		}}},
+	}
+
+	snapshot := application.CachedMediaLibrary()
+	snapshot.Items[0].Genres[0] = "Changed"
+	snapshot.Items[0].Subtitles[0].Name = "Changed.srt"
+	snapshot.Items[0].EmbeddedSubtitles[0].Language = "eng"
+	snapshot.Roots[0].Path = "/changed"
+	if original := application.mediaIndex.Library.Items[0]; original.Genres[0] != "Drama" ||
+		original.Subtitles[0].Name != "Movie.zh.srt" || original.EmbeddedSubtitles[0].Language != "zho" {
+		t.Fatalf("returned snapshot aliases cached item: %+v", original)
+	}
+	if application.mediaIndex.Library.Roots[0].Path != "/media" {
+		t.Fatal("returned snapshot aliases cached roots")
+	}
+
+	var group sync.WaitGroup
+	group.Add(2)
+	go func() {
+		defer group.Done()
+		for index := 0; index < 1000; index++ {
+			application.mediaMu.Lock()
+			application.mediaIndex.Library.Items[0].Genres[0] = "Drama"
+			application.mediaIndex.Library.Items[0].Subtitles[0].Name = "Movie.zh.srt"
+			application.mediaMu.Unlock()
+		}
+	}()
+	go func() {
+		defer group.Done()
+		for index := 0; index < 1000; index++ {
+			copy := application.CachedMediaLibrary()
+			copy.Items[0].Genres[0] = "Reader"
+			copy.Items[0].Subtitles[0].Name = "Reader.srt"
+		}
+	}()
+	group.Wait()
+}
+
+func TestMediaIndexPreservesUnavailableConfiguredRootAndPrunesRemovedRoot(t *testing.T) {
+	root := t.TempDir()
+	dataRoot := filepath.Join(root, "data")
+	firstRoot := filepath.Join(root, "media-a")
+	secondRoot := filepath.Join(root, "media-b")
+	for _, directory := range []string{firstRoot, secondRoot} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstVideo := filepath.Join(firstRoot, "First.Movie.2025.mkv")
+	secondVideo := filepath.Join(secondRoot, "Second.Movie.2025.mkv")
+	for _, path := range []string{firstVideo, secondVideo} {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	application, err := Open(dataRoot, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	config := application.Configuration()
+	config.Settings.MediaRoots = []string{firstRoot, secondRoot}
+	if err := application.UpdateConfiguration(config); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := application.MediaLibrary(context.Background())
+	if err != nil || len(initial.Items) != 2 {
+		t.Fatalf("initial index failed: items=%d err=%v", len(initial.Items), err)
+	}
+	application.mu.Lock()
+	application.state.ScanRecords[firstVideo] = model.ScanRecord{Signature: application.mediaIndex.Signatures[firstVideo]}
+	application.state.MovieHashCache[firstVideo] = model.MovieHashCacheEntry{MovieHash: "cached"}
+	application.state.EmbeddedSubtitleCache[firstVideo] = model.EmbeddedSubtitleCacheEntry{}
+	if err := application.persistLocked(); err != nil {
+		application.mu.Unlock()
+		t.Fatal(err)
+	}
+	application.mu.Unlock()
+
+	offlinePath := firstRoot + "-offline"
+	if err := os.Rename(firstRoot, offlinePath); err != nil {
+		t.Fatal(err)
+	}
+	offline, err := application.MediaLibrary(context.Background())
+	if err != nil || len(offline.Items) != 2 {
+		t.Fatalf("offline root discarded trusted items: items=%d err=%v", len(offline.Items), err)
+	}
+	if offline.Roots[0].Available || offline.Roots[0].Error == "" {
+		t.Fatalf("offline root status is incorrect: %+v", offline.Roots[0])
+	}
+	application.mu.RLock()
+	_, scanKept := application.state.ScanRecords[firstVideo]
+	_, hashKept := application.state.MovieHashCache[firstVideo]
+	_, embeddedKept := application.state.EmbeddedSubtitleCache[firstVideo]
+	application.mu.RUnlock()
+	if !scanKept || !hashKept || !embeddedKept {
+		t.Fatalf("offline root caches were pruned: scan=%v hash=%v embedded=%v", scanKept, hashKept, embeddedKept)
+	}
+
+	if err := os.Rename(offlinePath, firstRoot); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := application.MediaLibrary(context.Background())
+	if err != nil || len(recovered.Items) != 2 || !recovered.Roots[0].Available {
+		t.Fatalf("recovered root failed: library=%+v err=%v", recovered, err)
+	}
+
+	config = application.Configuration()
+	config.Settings.MediaRoots = []string{secondRoot}
+	if err := application.UpdateConfiguration(config); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := application.MediaLibrary(context.Background())
+	if err != nil || len(removed.Items) != 1 || removed.Items[0].Path != secondVideo {
+		t.Fatalf("removed root was retained: library=%+v err=%v", removed, err)
+	}
+	application.mu.RLock()
+	_, scanKept = application.state.ScanRecords[firstVideo]
+	_, hashKept = application.state.MovieHashCache[firstVideo]
+	_, embeddedKept = application.state.EmbeddedSubtitleCache[firstVideo]
+	application.mu.RUnlock()
+	if scanKept || hashKept || embeddedKept {
+		t.Fatalf("removed root caches were retained: scan=%v hash=%v embedded=%v", scanKept, hashKept, embeddedKept)
+	}
+}
+
+func TestDownloadRetentionTracksBoundedHistoryAndStaysInsideManagedDirectory(t *testing.T) {
+	root := t.TempDir()
+	application, err := Open(filepath.Join(root, "data"), stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	downloadsRoot := filepath.Join(root, "data", "downloads")
+	records := make([]model.DownloadRecord, 0, maxDownloads+1)
+	paths := make([]string, 0, maxDownloads+1)
+	for index := 0; index <= maxDownloads; index++ {
+		path := filepath.Join(downloadsRoot, randomHex(8)+".srt")
+		if err := os.WriteFile(path, []byte("subtitle"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+		records = append(records, model.DownloadRecord{ID: randomHex(8), SavedPath: path, CreatedAt: time.Now()})
+	}
+	outside := filepath.Join(root, "media-sidecar.srt")
+	if err := os.WriteFile(outside, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	application.mu.Lock()
+	application.state.Downloads = records
+	trimState(&application.state)
+	application.mu.Unlock()
+	if err := application.pruneManagedDownloads(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(paths[maxDownloads]); !os.IsNotExist(err) {
+		t.Fatalf("trimmed history file was not removed: %v", err)
+	}
+	for _, path := range paths[:maxDownloads] {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("retained history file was removed: %s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("retention escaped managed directory: %v", err)
+	}
+}
+
+func TestScanStateBatchPersistsManyMutationsOnceAndFlushesOnCancellation(t *testing.T) {
+	root := t.TempDir()
+	dataRoot := filepath.Join(root, "data")
+	application, err := Open(dataRoot, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := application.stateSaveCount.Load()
+	batch := &statePersistBatch{}
+	ctx := context.WithValue(context.Background(), statePersistBatchKey{}, batch)
+	for index := 0; index < 100; index++ {
+		application.recordScanFailureForContext(ctx, filepath.Join("/media", randomHex(8)+".mkv"), "signature", "search", "failed", time.Now())
+	}
+	if got := application.stateSaveCount.Load(); got != baseline {
+		t.Fatalf("batched mutations wrote state %d times before flush", got-baseline)
+	}
+	if err := application.flushStatePersistBatch(batch); err != nil {
+		t.Fatal(err)
+	}
+	if got := application.stateSaveCount.Load(); got != baseline+1 {
+		t.Fatalf("batch flush wrote state %d times, want 1", got-baseline)
+	}
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := Open(dataRoot, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restarted.state.ScanRecords) != 100 {
+		t.Fatalf("restart lost batched state: records=%d", len(restarted.state.ScanRecords))
+	}
+	if err := restarted.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cancelRoot := filepath.Join(root, "cancel-media")
+	if err := os.MkdirAll(cancelRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canceledApp, err := Open(filepath.Join(root, "cancel-data"), stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer canceledApp.Close()
+	config := canceledApp.Configuration()
+	config.Settings.MediaRoots = []string{cancelRoot}
+	if err := canceledApp.UpdateConfiguration(config); err != nil {
+		t.Fatal(err)
+	}
+	beforeCancel := canceledApp.stateSaveCount.Load()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := canceledApp.scanWithSummary(canceled, true); err == nil {
+		t.Fatal("expected canceled scan")
+	}
+	if got := canceledApp.stateSaveCount.Load(); got != beforeCancel+1 {
+		t.Fatalf("canceled scan flush count = %d, want 1", got-beforeCancel)
+	}
+}

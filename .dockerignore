@@ -1,0 +1,16 @@
+.git
+.github
+.idea
+.vscode
+.build
+subtitlehub
+web/node_modules
+web/.svelte-kit
+internal/webui/dist
+data
+media
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.zip
