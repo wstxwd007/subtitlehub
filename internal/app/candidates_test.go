@@ -305,7 +305,7 @@ func TestDownloadEligibleCandidatesStopWhenParentCanceledEvenIfProviderMasksCanc
 	if attempted != 1 {
 		t.Fatalf("download continued after parent cancellation: attempted=%d", attempted)
 	}
-	if len(attempts) != 0 {
-		t.Fatalf("canceled task should not record provider failure attempts: %+v", attempts)
+	if len(attempts) != 1 || attempts[0].Candidate.FileID != 1 {
+		t.Fatalf("canceled task must retain evidence for the attempted candidate: %+v", attempts)
 	}
 }
