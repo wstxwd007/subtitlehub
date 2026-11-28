@@ -361,7 +361,8 @@ docker run -d \
 也可以先修改 `docker-compose.yml` 中的媒体路径，再执行：
 
 ~~~bash
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ~~~
 
 ## 从旧版本升级
