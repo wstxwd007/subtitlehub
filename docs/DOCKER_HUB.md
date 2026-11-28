@@ -6,7 +6,7 @@
 
 `.github/workflows/docker-publish.yml` 在以下情况执行：
 
-- 推送到 `main`：构建 `linux/amd64` 和 `linux/arm64`，凭据已配置时推送 `main` 与 SHA 标签。
+- 推送应用源码到 `main`：构建 `linux/amd64` 和 `linux/arm64`，凭据已配置时推送 `main`、SHA 与 `latest` 标签；仅修改 Markdown 文档或 `docs/` 不会触发镜像构建。
 - 推送 `v*` 版本标签：构建并推送版本标签（例如 `0.2.24`、`0.2`）以及 `latest`。
 - 可从 GitHub Actions 页面手动运行；手动运行不会覆盖 `latest`。
 
@@ -23,17 +23,17 @@ Dockerfile 自身执行前端检查/测试、Go 测试和 `go vet`，发布工�
 
 不要把 Access Token 写入源码、工作流文件或聊天消息。凭据未配置时，工作流仍会执行多架构构建，但会明确跳过推送并在 Actions Summary 提示。
 
-## 首次正式发布
+## 发布后续版本
 
-合并工作流后，配置上述两个 Secrets，再从项目源码目录执行：
+Docker Hub 镜像发布由版本 Git tag 触发；GitHub Release 页面是独立的发布说明记录。当前已发布镜像版本为 `0.2.24`，不要重复创建该版本标签。后续版本完成 CI 与镜像构建检查后，从项目源码目录执行（将示例版本替换为实际新版本）：
 
 ```powershell
 git pull origin main
-git tag v0.2.24
-git push origin v0.2.24
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
-这会触发正式版本构建并发布 `0.2.24`、`0.2` 和 `latest` 标签。不要重复创建已存在的版本标签；发布前应确认该版本的 CI 全部通过。
+这会触发正式版本构建并发布对应的完整版本、次版本标签以及 `latest`。不要重复创建已存在的版本标签；发布前应确认该版本的 CI 与多架构镜像构建全部通过。
 
 ## 拉取与运行
 
