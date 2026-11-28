@@ -1,5 +1,7 @@
 # SubtitleHub
 
+> Docker Hub 镜像仓库 Overview 专用说明：[docs/DOCKER_HUB_OVERVIEW.md](docs/DOCKER_HUB_OVERVIEW.md)。可将该文件内容粘贴到 Docker Hub 仓库的 Overview / Full description。
+
 SubtitleHub 是一个面向 NAS 的自托管字幕聚合与自动管理服务。它读取已挂载的电影、电视剧和动漫目录，识别现有外挂/可选择的内嵌字幕，并通过 SubHD、ASSRT 或 OpenSubtitles 搜索、评分和保存中文字幕。
 
 当前版本：**v0.2.24**
