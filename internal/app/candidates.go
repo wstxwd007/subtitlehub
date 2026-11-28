@@ -90,8 +90,17 @@ func downloadEligibleCandidates(
 		downloadCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
 		file, err := download(downloadCtx, candidate.FileID, clientName)
 		cancel()
+		// The parent task may be canceled at the same time as a provider returns
+		// its own transport error. Never continue to another candidate once the
+		// caller has canceled, even if the provider error masks ctx cancellation.
+		if ctx.Err() != nil {
+			return model.DownloadedFile{}, model.SearchResult{}, attempts, ctx.Err()
+		}
 		if err == nil && validate != nil {
 			err = validate(candidate, file)
+		}
+		if ctx.Err() != nil {
+			return model.DownloadedFile{}, model.SearchResult{}, attempts, ctx.Err()
 		}
 		if err == nil {
 			return file, candidate, attempts, nil
