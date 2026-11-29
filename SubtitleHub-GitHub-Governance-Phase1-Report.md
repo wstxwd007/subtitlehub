@@ -24,7 +24,7 @@ The first four files were committed in four sequential commits. Their final comm
 
 `140ecd411a3881b00c6359997355faaed3eac447`
 
-The report file is committed separately; the branch head after that write is the final Phase 1 commit SHA shown by the PR.
+The report file was committed separately. Final Phase 1 branch head / report commit SHA: `72fe130428aa894bf3216e944222926336ff275b`.
 
 ## 2. Scope protection
 
@@ -41,7 +41,7 @@ The existing Docker Hub workflow was inspected. It retains its current tags, mul
 
 ## 3. GitHub write-capability verification
 
-<badge>Successful</badge>
+**Result: Successful**
 
 The connected GitHub identity returned repository permissions including `admin=true` and `push=true`. Actual write operations succeeded:
 
@@ -54,7 +54,7 @@ This is an end-to-end verification of branch, content and PR write capability—
 
 ## 4. GitHub Actions
 
-<badge color="success">CI passed</badge>
+**Result: CI passed**
 
 The PR-triggered GitHub Actions CI run for commit `140ecd411a3881b00c6359997355faaed3eac447`:
 
