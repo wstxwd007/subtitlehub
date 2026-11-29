@@ -82,6 +82,70 @@ jobs:
           provenance: mode=max
           sbom: true
 
+      - name: Verify published multi-arch manifest
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="wstxwd007/subtitlehub:sha-${GITHUB_SHA::7}"
+          manifest="$(docker buildx imagetools inspect "$image")"
+          grep -q 'linux/amd64' <<<"$manifest"
+          grep -q 'linux/arm64' <<<"$manifest"
+          {
+            echo "## Multi-platform manifest verified"
+            echo
+            echo "- Image: $image"
+            echo "- Platforms: linux/amd64, linux/arm64"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke-test published container
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="wstxwd007/subtitlehub:sha-${GITHUB_SHA::7}"
+          data_dir="$(mktemp -d)"
+          container="subtitlehub-smoke-${GITHUB_RUN_ID}"
+          cleanup() {
+            docker rm -f "$container" >/dev/null 2>&1 || true
+            rm -rf "$data_dir"
+          }
+          trap cleanup EXIT
+
+          docker pull "$image"
+          docker run --detach --name "$container" \
+            --publish 127.0.0.1:19036:80 \
+            --env PUID=1000 --env PGID=1000 \
+            --volume "$data_dir:/data" \
+            "$image"
+
+          ready=false
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent http://127.0.0.1:19036/healthz >/tmp/subtitlehub-health.json; then
+              ready=true
+              break
+            fi
+            if [[ "$(docker inspect -f '{{.State.Running}}' "$container")" != "true" ]]; then
+              docker logs "$container"
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ "$ready" != "true" ]]; then
+            docker logs "$container"
+            echo "Container did not become healthy within 90 seconds" >&2
+            exit 1
+          fi
+          grep -q '"status":"ok"' /tmp/subtitlehub-health.json
+          curl --fail --silent http://127.0.0.1:19036/ | grep -qi '<html'
+          {
+            echo "## Published image smoke test passed"
+            echo
+            echo "- Container started with a fresh /data volume"
+            echo "- /healthz returned status=ok"
+            echo "- Web UI returned HTML"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Explain skipped push
         if: ${{ env.DOCKERHUB_USERNAME == '' || env.DOCKERHUB_TOKEN == '' }}
         shell: bash
