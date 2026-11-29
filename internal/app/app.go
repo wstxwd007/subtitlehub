@@ -52,8 +52,10 @@ type App struct {
 	closeOnce       sync.Once
 	closeErr        error
 	scanning        atomic.Bool
-	mediaRefreshing atomic.Bool
-	closing         atomic.Bool
+	mediaRefreshing       atomic.Bool
+	mediaRefreshPending   atomic.Bool
+	mediaRefreshFullPending atomic.Bool
+	closing               atomic.Bool
 	stateSaveCount  atomic.Uint64
 	wg              sync.WaitGroup
 	logger          *slog.Logger
