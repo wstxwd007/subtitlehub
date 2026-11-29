@@ -476,12 +476,15 @@ func (a *App) refreshMediaIndexSync(ctx context.Context, full bool) (MediaLibrar
 	}
 	a.pruneMediaStateForContext(ctx, snapshot.Signatures, snapshot.Library.Items)
 	snapshot.Library.IndexReady = true
-	a.mediaMu.Lock()
-	a.mediaIndex = snapshot
-	a.mediaMu.Unlock()
+	// Persist the completed snapshot before publishing it to readers. If the
+	// cache write fails, keep serving the previous in-memory snapshot rather
+	// than exposing an index that cannot survive a restart.
 	if err := a.saveMediaIndex(snapshot); err != nil {
 		return snapshot.Library, err
 	}
+	a.mediaMu.Lock()
+	a.mediaIndex = snapshot
+	a.mediaMu.Unlock()
 	mode := "incremental"
 	if full || !hadCompatibleIndex {
 		mode = "rebuild"
