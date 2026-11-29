@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -37,8 +38,6 @@ func TestStartMediaRefreshQueuesOneFollowUpAndPreservesFullRequest(t *testing.T)
 			close(releaseFirst)
 		}
 	}
-	defer release()
-
 	var calls atomic.Int32
 	walk := func(path string, fn fs.WalkDirFunc) error {
 		switch calls.Add(1) {
@@ -56,6 +55,7 @@ func TestStartMediaRefreshQueuesOneFollowUpAndPreservesFullRequest(t *testing.T)
 	application.runCancel = cancel
 	application.mu.Unlock()
 	defer func() {
+		release()
 		cancel()
 		if err := application.Close(); err != nil {
 			t.Errorf("close app: %v", err)
