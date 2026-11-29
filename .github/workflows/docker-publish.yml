@@ -73,13 +73,14 @@ jobs:
             org.opencontainers.image.version=${{ steps.version.outputs.value }}
 
       - name: Report Actions cache usage
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           usage="$(gh api "repos/${GITHUB_REPOSITORY}/actions/cache/usage")"
-          caches="$(gh api "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100")"
+          caches="$(gh api "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100&sort=size_in_bytes&direction=desc")"
           cache_bytes="$(jq -r '.active_caches_size_in_bytes // 0' <<<"$usage")"
           cache_count="$(jq -r '.active_caches_count // 0' <<<"$usage")"
           cache_mib="$(awk -v bytes="$cache_bytes" 'BEGIN { printf "%.1f", bytes / 1024 / 1024 }')"
