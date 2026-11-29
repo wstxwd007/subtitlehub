@@ -24,11 +24,11 @@ The first four files were committed in four sequential commits. Their final comm
 
 `140ecd411a3881b00c6359997355faaed3eac447`
 
-The report file was committed separately. Final Phase 1 branch head / report commit SHA: `72fe130428aa894bf3216e944222926336ff275b`.
+The report was first committed as `72fe130428aa894bf3216e944222926336ff275b` and corrected in commit `1f1c76595b5079b075bb617d9fa920e9b0b2092f`. The PR head is the authoritative final Phase 1 commit; see the PR for its latest SHA.
 
 ## 2. Scope protection
 
-The PR comparison against the recorded base commit showed only these four files before this report was added:
+The final PR comparison against the recorded base commit shows exactly five added Markdown files:
 
 - `AGENTS.md`
 - `SECURITY.md`
@@ -71,7 +71,12 @@ Completed steps:
 
 The Docker Hub workflow was not invoked by the documentation-only diff because its existing path filters exclude Markdown and `docs/**`. This is expected and avoids unnecessary image publication. No Docker build or publish was attempted.
 
-Run #48 validates the four governance documents at the listed commit. The report itself is a subsequent documentation-only addition and is not included in that run.
+A subsequent CI run for the report revision also completed successfully:
+- Run: [#50](https://github.com/wstxwd007/subtitlehub/actions/runs/46243805096)
+- Commit: `1f1c76595b5079b075bb617d9fa920e9b0b2092f`
+- Conclusion: `success`; frontend and backend verification steps both passed.
+
+Run #48 validates the four governance documents; Run #50 validates the report revision present at its commit. The final metadata correction is a further Markdown-only update; check the PR's latest Actions run for its corresponding validation.
 
 ## 5. Acceptance and outstanding items
 
