@@ -60,3 +60,37 @@ func TestPublishMediaIndexSnapshotPersistsAndPublishes(t *testing.T) {
 		t.Fatalf("persisted index missing: %v", err)
 	}
 }
+
+func TestCloneMediaIndexSnapshotIsIndependent(t *testing.T) {
+	original := mediaIndexSnapshot{
+		Version: mediaIndexVersion,
+		Signatures: map[string]string{"/media/episode.mkv": "before"},
+		Library: MediaLibrary{
+			Items: []MediaItem{{
+				Path: "/media/episode.mkv",
+				Ignored: false,
+				Subtitles: []MediaSubtitleInfo{{Name: "episode.zh.srt"}},
+			}},
+			Roots: []MediaRootStatus{{Path: "/media"}},
+		},
+	}
+	cloned := cloneMediaIndexSnapshot(original)
+
+	original.Signatures["/media/episode.mkv"] = "after"
+	original.Library.Items[0].Ignored = true
+	original.Library.Items[0].Subtitles[0].Name = "changed.srt"
+	original.Library.Roots[0].Path = "/changed"
+
+	if got := cloned.Signatures["/media/episode.mkv"]; got != "before" {
+		t.Fatalf("cloned signature changed with source: %q", got)
+	}
+	if cloned.Library.Items[0].Ignored {
+		t.Fatal("cloned media item changed with source")
+	}
+	if got := cloned.Library.Items[0].Subtitles[0].Name; got != "episode.zh.srt" {
+		t.Fatalf("cloned subtitle changed with source: %q", got)
+	}
+	if got := cloned.Library.Roots[0].Path; got != "/media" {
+		t.Fatalf("cloned root changed with source: %q", got)
+	}
+}

@@ -474,7 +474,7 @@ func (a *App) refreshMediaIndexSync(ctx context.Context, full bool) (MediaLibrar
 	a.mediaBuildMu.Lock()
 	defer a.mediaBuildMu.Unlock()
 	a.mediaMu.RLock()
-	previous := a.mediaIndex
+	previous := cloneMediaIndexSnapshot(a.mediaIndex)
 	a.mediaMu.RUnlock()
 	hadCompatibleIndex := previous.Version == mediaIndexVersion
 	snapshot, probeCacheChanged, stats, err := a.buildMediaIndex(ctx, previous, full)
@@ -1223,6 +1223,16 @@ func cloneMediaLibrary(library MediaLibrary) MediaLibrary {
 	library.Items = nonNilMediaItems(library.Items)
 	library.Roots = nonNilMediaRoots(library.Roots)
 	return library
+}
+
+func cloneMediaIndexSnapshot(snapshot mediaIndexSnapshot) mediaIndexSnapshot {
+	signatures := make(map[string]string, len(snapshot.Signatures))
+	for path, signature := range snapshot.Signatures {
+		signatures[path] = signature
+	}
+	snapshot.Signatures = signatures
+	snapshot.Library = cloneMediaLibrary(snapshot.Library)
+	return snapshot
 }
 
 func friendlyMediaIndexError(err error) string {
