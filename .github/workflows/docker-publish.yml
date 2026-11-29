@@ -55,6 +55,8 @@ jobs:
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
         with:
           images: wstxwd007/subtitlehub
           tags: |
@@ -91,19 +93,47 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      - name: Verify published multi-arch manifest
+      - name: Verify published multi-arch manifest and version metadata
         if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        env:
+          EXPECTED_VERSION: ${{ steps.version.outputs.value }}
         shell: bash
         run: |
           set -euo pipefail
           image="wstxwd007/subtitlehub:sha-${GITHUB_SHA::7}"
-          manifest="$(docker buildx imagetools inspect "$image")"
-          grep -q 'linux/amd64' <<<"$manifest"
-          grep -q 'linux/arm64' <<<"$manifest"
+          raw_index="$(docker buildx imagetools inspect --raw "$image")"
+          index_version="$(jq -r '.annotations["org.opencontainers.image.version"] // empty' <<<"$raw_index")"
+          if [[ "$index_version" != "$EXPECTED_VERSION" ]]; then
+            echo "OCI index version mismatch: expected $EXPECTED_VERSION, got $index_version" >&2
+            exit 1
+          fi
+
+          amd64_digest="$(jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' <<<"$raw_index")"
+          arm64_digest="$(jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' <<<"$raw_index")"
+          for platform_digest in "$amd64_digest" "$arm64_digest"; do
+            if [[ -z "$platform_digest" ]]; then
+              echo "Published manifest is missing a required architecture" >&2
+              exit 1
+            fi
+            raw_manifest="$(docker buildx imagetools inspect --raw "$image@$platform_digest")"
+            manifest_version="$(jq -r '.annotations["org.opencontainers.image.version"] // empty' <<<"$raw_manifest")"
+            if [[ "$manifest_version" != "$EXPECTED_VERSION" ]]; then
+              echo "OCI platform manifest version mismatch: expected $EXPECTED_VERSION, got $manifest_version ($platform_digest)" >&2
+              exit 1
+            fi
+          done
+
+          docker pull "$image"
+          config_version="$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')"
+          if [[ "$config_version" != "$EXPECTED_VERSION" ]]; then
+            echo "Image config label mismatch: expected $EXPECTED_VERSION, got $config_version" >&2
+            exit 1
+          fi
           {
-            echo "## Multi-platform manifest verified"
+            echo "## Multi-platform manifest and version metadata verified"
             echo
             echo "- Image: $image"
+            echo "- Version: $EXPECTED_VERSION (index, amd64/arm64 manifests, and image config label)"
             echo "- Platforms: linux/amd64, linux/arm64"
           } >> "$GITHUB_STEP_SUMMARY"
 
