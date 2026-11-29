@@ -428,12 +428,22 @@ func (a *App) patchMediaIndexIgnored(videoPath, seriesKey string, ignored bool) 
 
 func (a *App) StartMediaRefresh(full bool) MediaRefreshStatus {
 	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	return a.startMediaRefreshLocked(full)
+}
+
+// startMediaRefreshLocked requires lifecycleMu. Requests received while a
+// refresh is running are coalesced into one follow-up refresh; a full request
+// upgrades that follow-up instead of being silently discarded.
+func (a *App) startMediaRefreshLocked(full bool) MediaRefreshStatus {
 	if a.closing.Load() {
-		a.lifecycleMu.Unlock()
 		return MediaRefreshStatus{Phase: "error", Error: "服务正在关闭"}
 	}
 	if !a.mediaRefreshing.CompareAndSwap(false, true) {
-		a.lifecycleMu.Unlock()
+		a.mediaRefreshPending.Store(true)
+		if full {
+			a.mediaRefreshFullPending.Store(true)
+		}
 		return a.MediaRefreshStatus()
 	}
 	status := MediaRefreshStatus{Running: true, Full: full, Phase: "inventory", StartedAt: time.Now()}
@@ -463,9 +473,18 @@ func (a *App) StartMediaRefresh(full bool) MediaRefreshStatus {
 		}
 		a.mediaRefresh = finished
 		a.mediaMu.Unlock()
+
+		a.lifecycleMu.Lock()
 		a.mediaRefreshing.Store(false)
+		if a.mediaRefreshPending.Swap(false) && !a.closing.Load() {
+			nextFull := a.mediaRefreshFullPending.Swap(false)
+			a.InvalidateMediaIndex()
+			a.startMediaRefreshLocked(nextFull)
+		} else {
+			a.mediaRefreshFullPending.Store(false)
+		}
+		a.lifecycleMu.Unlock()
 	}()
-	a.lifecycleMu.Unlock()
 	return status
 }
 
