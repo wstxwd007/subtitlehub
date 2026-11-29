@@ -172,6 +172,18 @@ func (a *App) logInvalidMediaIndex(reason string, storedVersion int, err error) 
 	a.logger.Warn("MEDIA_INDEX_INVALID", attributes...)
 }
 
+// publishMediaIndexSnapshot makes a completed index visible only after its
+// durable cache has been written successfully.
+func (a *App) publishMediaIndexSnapshot(snapshot mediaIndexSnapshot) error {
+	if err := a.saveMediaIndex(snapshot); err != nil {
+		return err
+	}
+	a.mediaMu.Lock()
+	a.mediaIndex = snapshot
+	a.mediaMu.Unlock()
+	return nil
+}
+
 func (a *App) saveMediaIndex(snapshot mediaIndexSnapshot) error {
 	snapshot.Version = mediaIndexVersion
 	snapshot.Stale = false
@@ -476,10 +488,10 @@ func (a *App) refreshMediaIndexSync(ctx context.Context, full bool) (MediaLibrar
 	}
 	a.pruneMediaStateForContext(ctx, snapshot.Signatures, snapshot.Library.Items)
 	snapshot.Library.IndexReady = true
-	a.mediaMu.Lock()
-	a.mediaIndex = snapshot
-	a.mediaMu.Unlock()
-	if err := a.saveMediaIndex(snapshot); err != nil {
+	// Persist the completed snapshot before publishing it to readers. If the
+	// cache write fails, keep serving the previous in-memory snapshot rather
+	// than exposing an index that cannot survive a restart.
+	if err := a.publishMediaIndexSnapshot(snapshot); err != nil {
 		return snapshot.Library, err
 	}
 	mode := "incremental"
