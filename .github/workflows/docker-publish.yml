@@ -90,7 +90,7 @@ jobs:
             echo "- Active cache storage: $cache_bytes bytes ($cache_mib MiB)"
             echo
             echo "### Largest cache entries"
-            jq -r '.actions_caches | sort_by(.size_in_bytes) | reverse | .[:5][] | "- (.key): (.size_in_bytes) bytes ((.ref))"' <<<"$caches"
+            jq -r '.actions_caches | sort_by(.size_in_bytes) | reverse | .[:5][] | "- " + .key + ": " + (.size_in_bytes | tostring) + " bytes (" + .ref + ")"' <<<"$caches"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build and push multi-platform image
