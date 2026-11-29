@@ -98,9 +98,9 @@ jobs:
         id: build
         uses: docker/build-push-action@v6
         env:
-          # Keep a short troubleshooting window without retaining build archives
-          # for the repository-wide default period (typically much longer).
-          DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
+          # Keep recent build diagnostics available while minimizing the shared
+          # Actions Artifact/Packages storage footprint.
+          DOCKER_BUILD_RECORD_RETENTION_DAYS: 3
         with:
           context: .
           file: ./Dockerfile
