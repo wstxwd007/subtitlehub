@@ -104,19 +104,20 @@ jobs:
         run: |
           set -euo pipefail
           image="wstxwd007/subtitlehub:sha-${GITHUB_SHA::7}"
-          data_dir="$(mktemp -d)"
+          data_volume="subtitlehub-smoke-data-${GITHUB_RUN_ID}"
           container="subtitlehub-smoke-${GITHUB_RUN_ID}"
           cleanup() {
             docker rm -f "$container" >/dev/null 2>&1 || true
-            rm -rf "$data_dir"
+            docker volume rm -f "$data_volume" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
+          docker volume create "$data_volume" >/dev/null
 
           docker pull "$image"
           docker run --detach --name "$container" \
             --publish 127.0.0.1:19036:80 \
             --env PUID=1000 --env PGID=1000 \
-            --volume "$data_dir:/data" \
+            --volume "$data_volume:/data" \
             "$image"
 
           ready=false
