@@ -72,6 +72,10 @@ jobs:
       - name: Build and push multi-platform image
         id: build
         uses: docker/build-push-action@v6
+        env:
+          # Keep a short troubleshooting window without retaining build archives
+          # for the repository-wide default period (typically much longer).
+          DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
         with:
           context: .
           file: ./Dockerfile

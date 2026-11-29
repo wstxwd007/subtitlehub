@@ -2,8 +2,7 @@ name: GitHub Release
 
 on:
   # Bootstrap a release record for the already-published latest version when
-  # this workflow is first added. Later releases are driven by successful
-  # Docker Hub tag builds below.
+  # this workflow is first added. Later releases are driven by successful Docker Hub tag builds.
   push:
     branches: [main]
     paths:
@@ -11,6 +10,9 @@ on:
   workflow_run:
     workflows: ["Docker Hub"]
     types: [completed]
+    # Only version-tag builds can create releases; ignore routine main-branch
+    # image publications instead of starting a no-op workflow run.
+    branches: ["v*"]
 
 permissions:
   contents: write
