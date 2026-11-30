@@ -68,7 +68,7 @@ jobs:
           images: wstxwd007/subtitlehub
           tags: |
             type=ref,event=branch
-            type=ref,event=tag,enable=${{ steps.tag-policy.outputs.publish_version == 'true' }}
+            type=ref,event=tag,enable=${{ steps.tag-policy.outputs.publish_tag_ref == 'true' }}
             type=semver,pattern={{version}},enable=${{ steps.tag-policy.outputs.publish_version == 'true' }}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.tag-policy.outputs.publish_version == 'true' }}
             type=sha,prefix=sha-
