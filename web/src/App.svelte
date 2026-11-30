@@ -472,6 +472,7 @@
 	let mediaRefreshPollTimer: number | undefined;
 	let mediaRefreshPollFailures = 0;
 	let mediaRefreshPolling = false;
+	let mediaRefreshPollingStopped = false;
 	let embeddedCoverageKnown = false;
 	let missingChineseLabel = '缺外挂中文';
 	let missingChineseHint = '仅统计外挂字幕';
@@ -589,10 +590,12 @@
 	updateCompactSidebar();
 	sidebarMediaQuery.addEventListener('change', updateCompactSidebar);
 	overviewPollingStopped = false;
+	mediaRefreshPollingStopped = false;
 	void refreshOverview().finally(() => scheduleOverviewPoll());
 	return () => {
 		sidebarMediaQuery?.removeEventListener('change', updateCompactSidebar);
 		overviewPollingStopped = true;
+		mediaRefreshPollingStopped = true;
 		if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
 		if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
 		if (recentlyUpdatedTimer) window.clearTimeout(recentlyUpdatedTimer);
@@ -784,12 +787,13 @@
 	}
 
 	function scheduleMediaRefreshPoll(delay = 1200) {
+		if (mediaRefreshPollingStopped) return;
 		if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
 		mediaRefreshPollTimer = window.setTimeout(() => void pollMediaRefresh(), delay);
 	}
 
 	async function pollMediaRefresh() {
-		if (mediaRefreshPolling) return;
+		if (mediaRefreshPollingStopped || mediaRefreshPolling) return;
 		mediaRefreshPolling = true;
 		try {
 			const status = await api<MediaRefreshStatus>('/api/admin/media/refresh', {}, 10000);
