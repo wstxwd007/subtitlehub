@@ -801,6 +801,10 @@ func (a *App) scanWithSummary(ctx context.Context, automatic bool, scanIDs ...st
 			a.addOrMergeScanFailure(ctx, failureGroups, "download\x00"+candidateAttemptKey(attempts)+"\x00"+message, task)
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			_ = a.publishScanProgressForContext(ctx, progress, true, true)
+			return scanOutcome{}, err
+		}
 		destination, writeErr := a.writeMediaSubtitle(item.Path, settings.SubtitleLanguageTag, file.Name, file.Content, settings.Overwrite)
 		if writeErr != nil {
 			progress.failed++
