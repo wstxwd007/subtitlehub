@@ -1258,15 +1258,13 @@ func TestSeriesSubtitleUploadExpandsZIPAndUpdatesCachedLibrary(t *testing.T) {
 }
 
 
-type cancelAfterErrContext struct {
+type cancelAfterFileContext struct {
 	context.Context
-	calls    int
-	cancelAt int
+	path string
 }
 
-func (c *cancelAfterErrContext) Err() error {
-	c.calls++
-	if c.calls >= c.cancelAt {
+func (c *cancelAfterFileContext) Err() error {
+	if _, err := os.Stat(c.path); err == nil {
 		return context.Canceled
 	}
 	return nil
@@ -1370,7 +1368,9 @@ func TestSeriesUploadStopsAfterContextCancellationAndRecordsPartialResult(t *tes
 		t.Fatal(err)
 	}
 
-	ctx := &cancelAfterErrContext{Context: context.Background(), cancelAt: 5}
+	firstSubtitle := subtitlePathForVideo(firstVideo, "zh-CN", "Example.Show.S01E01.srt")
+	secondSubtitle := subtitlePathForVideo(secondVideo, "zh-CN", "Example.Show.S01E02.srt")
+	ctx := &cancelAfterFileContext{Context: context.Background(), path: firstSubtitle}
 	result, err := application.UploadSubtitles(ctx, firstVideo, "series", "zh-CN", false, []MediaUploadFile{
 		{Name: "Example.Show.S01E01.srt", Content: []byte("1\n00:00:01,000 --> 00:00:02,000\n中文字幕\n")},
 		{Name: "Example.Show.S01E02.srt", Content: []byte("1\n00:00:01,000 --> 00:00:02,000\n中文字幕\n")},
@@ -1381,8 +1381,6 @@ func TestSeriesUploadStopsAfterContextCancellationAndRecordsPartialResult(t *tes
 	if result.Uploaded != 1 || len(result.Outcomes) != 1 {
 		t.Fatalf("canceled upload did not preserve its completed outcome: %+v", result)
 	}
-	firstSubtitle := subtitlePathForVideo(firstVideo, "zh-CN", "Example.Show.S01E01.srt")
-	secondSubtitle := subtitlePathForVideo(secondVideo, "zh-CN", "Example.Show.S01E02.srt")
 	if _, err := os.Stat(firstSubtitle); err != nil {
 		t.Fatalf("first completed subtitle was not saved: %v", err)
 	}
