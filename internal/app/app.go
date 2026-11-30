@@ -11,6 +11,7 @@ import (
 	"hash/fnv"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -228,6 +229,7 @@ func (a *App) UpdateConfiguration(config Config) error {
 	previousMediaFingerprint := mediaSettingsFingerprintFor(current.Settings)
 	previousScanFingerprint := scanAttemptFingerprint(current.Settings, current.Providers)
 	settings := normalizeSettings(config.Settings)
+	settings.ProxyURL = preserveProxyURLCredentials(current.Settings.ProxyURL, settings.ProxyURL)
 	providerSettings := normalizeProviders(config.Providers)
 	openSubtitlesRemoved := providerIDListed(providerSettings.Removed, "opensubtitles")
 	assrtRemoved := providerIDListed(providerSettings.Removed, "assrt")
@@ -312,6 +314,29 @@ func (a *App) UpdateConfiguration(config Config) error {
 		}
 	}
 	return nil
+}
+
+
+func preserveProxyURLCredentials(previous, next string) string {
+	if strings.TrimSpace(next) == "" {
+		return ""
+	}
+	oldURL, oldErr := url.Parse(strings.TrimSpace(previous))
+	newURL, newErr := url.Parse(strings.TrimSpace(next))
+	if newErr != nil {
+		return next
+	}
+	if oldErr == nil && oldURL != nil && newURL != nil &&
+		strings.EqualFold(oldURL.Scheme, newURL.Scheme) &&
+		strings.EqualFold(oldURL.Host, newURL.Host) {
+		if newURL.User == nil {
+			newURL.User = oldURL.User
+		}
+		if newURL.RawQuery == "" {
+			newURL.RawQuery = oldURL.RawQuery
+		}
+	}
+	return newURL.String()
 }
 
 func scanAttemptFingerprint(settings model.Settings, providerSettings model.ProviderSettings) string {
