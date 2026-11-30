@@ -192,7 +192,7 @@ func TestProcessRawSubtitleHonorsCanceledContext(t *testing.T) {
 	cancel()
 	_, err := (Processor{}).Process(ctx, model.DownloadedFile{
 		Name: "Movie.srt",
-		Content: []byte("1\\n00:00:01,000 --> 00:00:02,000\\n中文字幕\\n"),
+		Content: []byte("1\n00:00:01,000 --> 00:00:02,000\n中文字幕\n"),
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected canceled context, got %v", err)
