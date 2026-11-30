@@ -217,6 +217,10 @@ func (a *App) DownloadBestForMedia(ctx context.Context, requestedPath string, fo
 		a.finishTask(task.ID, model.TaskStatusFailed, err.Error(), provider, bestScore, relevantCandidate(results, attempts))
 		return MediaDownloadResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		a.finishTask(task.ID, model.TaskStatusFailed, err.Error(), selected.Provider, selected.Score, selected)
+		return MediaDownloadResult{}, err
+	}
 	result, err := a.saveDownloadedSubtitleForMedia(videoPath, selected.FileID, file, force, settings.SubtitleLanguageTag)
 	if err != nil {
 		a.finishTask(task.ID, model.TaskStatusFailed, err.Error(), selected.Provider, selected.Score, selected)
@@ -365,6 +369,9 @@ func (a *App) saveSubtitleForMedia(ctx context.Context, videoPath string, fileID
 	file, err := a.download(downloadCtx, fileID, clientName)
 	cancel()
 	if err != nil {
+		return MediaDownloadResult{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return MediaDownloadResult{}, err
 	}
 	return a.saveDownloadedSubtitleForMedia(videoPath, fileID, file, force, settings.SubtitleLanguageTag)
