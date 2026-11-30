@@ -4,7 +4,7 @@
 
 ## 1. 项目边界与事实来源
 
-- 先阅读 `README.md`、`docs/ARCHITECTURE.md`、`docs/API.md`、`docs/DOCKER_HUB.md`，以及与任务直接相关的专题文档。
+- 先阅读 `README.md`、`docs/ARCHITECTURE.md`、`docs/API.md`、`docs/DOCKER_HUB.md】，以及与任务直接相关的专题文档。
 - 以当前目标分支最新提交和实际源码为准；文档中的版本号、接口、目录、默认值、测试命令和发布行为必须由当前代码/工作流验证，不能从旧对话或旧版本推断。
 - SubtitleHub 是自托管 NAS 字幕聚合管理服务。不得把“字幕搜索成功”误述为“字幕身份/时间轴正确”，也不得把未知证据推断为确定结论。
 - 任何不确定的行为、兼容性或安全属性均明确标记为“待验证/未知”，不要伪造测试结果。
@@ -20,7 +20,8 @@
 
 ## 3. 质量门禁
 
-- 正式验证入口为 `make verify`：前端依赖安装、Svelte/TypeScript 检查、前端测试与生产构建、Go 测试和 `go vet`。
+- `make verify` 是本地正式验证入口：执行前端依赖安装、Svelte/TypeScript 检查、前端测试与生产构建、Go 测试和 `go vet`。
+- `make verify` **不执行 Go Race Test**。`go test -race ./...` 是 GitHub Actions CI 的独立后端门禁；报告中应分别记录两者结果，不得将 Race Test 描述为 `make verify` 的组成部分。
 - 触及 Docker 构建、镜像或发布时，额外检查官方 `Dockerfile` 的独立测试门禁、multi-arch 构建与镜像验证；不得以可选 `docker-fast` 代替正式验证。
 - 不得删除、跳过、弱化或伪造现有质量门禁。确需调整时必须说明原因、覆盖范围和等价/新增验证。
 - 文档-only 变更应检查 Markdown 链接、命令/路径/版本与当前仓库的一致性；如果 Actions 的 paths-ignore 导致没有 CI 运行，应如实标记为“未触发”，不能写成通过。
