@@ -6,8 +6,9 @@ assert_policy() {
   local ref="$2"
   local expected_latest="$3"
   local expected_version="$4"
+  local expected_tag_ref="$5"
   local expected actual
-  expected="$(printf 'publish_latest=%s\npublish_version=%s' "$expected_latest" "$expected_version")"
+  expected="$(printf 'publish_latest=%s\npublish_version=%s\npublish_tag_ref=%s' "$expected_latest" "$expected_version" "$expected_tag_ref")"
   actual="$(bash scripts/docker-tag-policy.sh "$event" "$ref")"
   if [[ "$actual" != "$expected" ]]; then
     echo "Unexpected Docker tag policy for event=$event ref=$ref" >&2
@@ -17,11 +18,12 @@ assert_policy() {
   fi
 }
 
-assert_policy push refs/heads/main true false
-assert_policy push refs/tags/v0.2.25 true true
-assert_policy workflow_dispatch refs/heads/main false false
-assert_policy workflow_dispatch refs/tags/v0.2.25 false false
-assert_policy push refs/heads/feature false false
-assert_policy pull_request refs/heads/main false false
+assert_policy push refs/heads/main true false false
+assert_policy push refs/tags/v0.2.25 true true true
+assert_policy push refs/tags/v0.2.25-rc1 false false true
+assert_policy workflow_dispatch refs/heads/main false false false
+assert_policy workflow_dispatch refs/tags/v0.2.25 false false false
+assert_policy push refs/heads/feature false false false
+assert_policy pull_request refs/heads/main false false false
 
 echo "Docker latest/version tag policy checks passed."

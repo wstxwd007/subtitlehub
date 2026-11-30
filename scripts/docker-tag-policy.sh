@@ -5,14 +5,20 @@ event="${1:-}"
 ref="${2:-}"
 publish_latest=false
 publish_version=false
+publish_tag_ref=false
 
 if [[ "$event" == "push" ]]; then
-  if [[ "$ref" == "refs/heads/main" || "$ref" == refs/tags/v* ]]; then
+  if [[ "$ref" == "refs/heads/main" ]]; then
     publish_latest=true
-  fi
-  if [[ "$ref" == refs/tags/v* ]]; then
+  elif [[ "$ref" =~ ^refs/tags/v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+    publish_latest=true
     publish_version=true
+    publish_tag_ref=true
+  elif [[ "$ref" == refs/tags/v* ]]; then
+    # Pre-release tags keep their exact ref tag but never move latest or
+    # create semver aliases / stable GitHub Releases.
+    publish_tag_ref=true
   fi
 fi
 
-printf 'publish_latest=%s\npublish_version=%s\n' "$publish_latest" "$publish_version"
+printf 'publish_latest=%s\npublish_version=%s\npublish_tag_ref=%s\n' "$publish_latest" "$publish_version" "$publish_tag_ref"
