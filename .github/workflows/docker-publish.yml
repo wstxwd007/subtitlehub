@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: docker-publish-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   publish:
@@ -89,6 +89,16 @@ jobs:
             exit 1
           fi
 
+      - name: Verify main push cannot move latest
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          DOCKER_TAGS: ${{ steps.meta.outputs.tags }}
+        shell: bash
+        run: |
+          if grep -Fq 'wstxwd007/subtitlehub:latest' <<<"$DOCKER_TAGS"; then
+            echo "Main branch builds must not move the stable latest tag" >&2
+            exit 1
+          fi
       - name: Report Actions cache usage
         continue-on-error: true
         env:
