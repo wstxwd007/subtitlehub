@@ -16,6 +16,13 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Validate GitHub Actions workflow YAML
+        run: |
+          ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.{yml,yaml}").each { |path| YAML.load_file(path); puts "Valid YAML: #{path}" }'
+
+      - name: Verify Docker tag policy
+        run: bash scripts/test-docker-tag-policy.sh
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:

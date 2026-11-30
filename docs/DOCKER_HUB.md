@@ -8,7 +8,7 @@
 
 - 推送应用源码到 `main`：构建 `linux/amd64` 和 `linux/arm64`，凭据已配置时推送 `main`、SHA 与 `latest` 标签；仅修改 Markdown 文档或 `docs/` 不会触发镜像构建。
 - 推送 `v*` 版本标签：构建并推送版本标签（例如 `0.2.24`、`0.2`）以及 `latest`。
-- 可从 GitHub Actions 页面手动运行；手动运行不会覆盖 `latest`。
+- 可从 GitHub Actions 页面手动运行；手动运行只发布所选分支标签（若适用）与 SHA 标签，不发布 `latest` 或版本标签，也不会自动创建 GitHub Release。正式版本发布必须推送 `vX.Y.Z` tag。
 
 Dockerfile 自身执行前端检查/测试、Go 测试和 `go vet`，发布工作流不会绕过这些门禁。构建使用 GitHub Actions BuildKit 缓存，并为镜像生成 SBOM 与 provenance。
 
