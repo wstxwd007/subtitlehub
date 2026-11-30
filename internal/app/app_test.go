@@ -1288,6 +1288,19 @@ func TestSubtitleLanguageTagCannotEscapeMediaRootAndFailedWritesPreserveTargets(
 
 	config := application.Configuration()
 	config.Settings.MediaRoots = []string{mediaRoot}
+	config.Settings.SubtitleLanguageTag = "en_US"
+	if err := application.UpdateConfiguration(config); err != nil {
+		t.Fatal(err)
+	}
+	if got := application.Configuration().Settings.SubtitleLanguageTag; got != "en_US" {
+		t.Fatalf("safe custom language tag was not preserved: %q", got)
+	}
+	customPath, err := application.mediaSubtitlePath(videoPath, "en_US", "Movie.srt")
+	if err != nil || !pathWithinRoot(mediaRoot, customPath) {
+		t.Fatalf("safe custom language tag produced an invalid media path: path=%q err=%v", customPath, err)
+	}
+
+	config = application.Configuration()
 	config.Settings.SubtitleLanguageTag = "../../outside"
 	if err := application.UpdateConfiguration(config); err != nil {
 		t.Fatal(err)
