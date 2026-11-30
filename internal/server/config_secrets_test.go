@@ -1,0 +1,60 @@
+package server
+
+import (
+	"bytes"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/wstxwd007/subtitlehub/internal/app"
+)
+
+func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
+	application, err := app.Open(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+
+	config := application.Configuration()
+	config.Providers.OpenSubtitles.APIKey = "opensubtitles-api-canary"
+	config.Providers.OpenSubtitles.Password = "opensubtitles-password-canary"
+	config.Providers.ASSRT.Token = "assrt-token-canary"
+	config.Providers.SubHD.Cookie = "subhd-cookie-canary"
+	if err := application.UpdateConfiguration(config); err != nil {
+		t.Fatal(err)
+	}
+
+	testServer := httptest.NewServer(New(application, "test", nil).Handler())
+	defer testServer.Close()
+	response, err := http.Get(testServer.URL + "/api/admin/config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		"opensubtitles-api-canary", "opensubtitles-password-canary",
+		"assrt-token-canary", "subhd-cookie-canary",
+	} {
+		if bytes.Contains(body, []byte(secret)) || strings.Contains(string(body), secret) {
+			t.Fatalf("admin config leaked provider secret %q: %s", secret, body)
+		}
+	}
+	for _, flag := range []string{
+		"\"api_key_configured\":true",
+		"\"password_configured\":true",
+		"\"token_configured\":true",
+		"\"cookie_configured\":true",
+	} {
+		if !bytes.Contains(body, []byte(flag)) {
+			t.Fatalf("admin config did not report secret presence %s: %s", flag, body)
+		}
+	}
+}
