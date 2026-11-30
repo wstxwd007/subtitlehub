@@ -54,9 +54,9 @@
 - [x] 版本、架构和主要能力根据 main 文档核对。
 - [x] 管理 API、媒体文件边界、Provider 与 Docker Hub 发布风险已记录。
 - [x] 后续路线图已建立。
-- [ ] 完整代码质量门禁：本轮未执行。
-- [ ] GitHub Actions：待本次 PR 创建后查询；文档-only 变更可能被发布工作流的 paths-ignore 排除。
-- [ ] PR 审阅与合并：未执行；本次仅创建 PR，不合并。
+- [ ] 本机完整 `make verify`：本轮未执行；GitHub Actions Run #51 已执行前端 check/test/build、Go test、Go Race Test 和 Go vet。`make verify` 本身不包含 Race Test。
+- [x] GitHub Actions：Phase 1 审核基准 commit `a712569e2bb1c2b5190258e2b7e4b7b19dae754d` 的 CI Run #51 已完成并成功；该 Run 精确匹配当时 PR HEAD。后续文档修订的最新 HEAD CI 必须在合并前另行确认。
+- [ ] PR 审阅与合并：文档修订已完成，等待最新 PR HEAD CI 与合并前状态复核。
 
 ## 资料索引
 
