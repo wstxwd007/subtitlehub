@@ -5,6 +5,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"strings"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,7 +16,8 @@ import (
 )
 
 type safeConfigResponse struct {
-	Settings  model.Settings       `json:"settings"`
+	Settings model.Settings `json:"settings"`
+	ProxyCredentialsConfigured bool `json:"proxy_credentials_configured"`
 	Providers safeProviderSettings `json:"providers"`
 }
 
@@ -79,6 +82,8 @@ type safeCustomProviderSettings struct {
 
 func toSafeConfigResponse(config app.Config) safeConfigResponse {
 	providers := config.Providers
+	settings := config.Settings
+	settings.ProxyURL, proxyCredentialsConfigured := redactProxyURL(settings.ProxyURL)
 	custom := make([]safeCustomProviderSettings, 0, len(providers.Custom))
 	for _, provider := range providers.Custom {
 		custom = append(custom, safeCustomProviderSettings{
@@ -91,7 +96,7 @@ func toSafeConfigResponse(config app.Config) safeConfigResponse {
 		})
 	}
 	return safeConfigResponse{
-		Settings: config.Settings,
+		Settings: settings, ProxyCredentialsConfigured: proxyCredentialsConfigured,
 		Providers: safeProviderSettings{
 			OpenSubtitles: safeOpenSubtitlesSettings{
 				Enabled: providers.OpenSubtitles.Enabled, BaseURL: providers.OpenSubtitles.BaseURL,
@@ -114,6 +119,25 @@ func toSafeConfigResponse(config app.Config) safeConfigResponse {
 			DownloadOrder: append([]string{}, providers.DownloadOrder...),
 		},
 	}
+}
+
+
+func redactProxyURL(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		// A malformed value must never be echoed if it might contain credentials.
+		return "", true
+	}
+	configured := parsed.User != nil || parsed.RawQuery != ""
+	parsed.User = nil
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	parsed.Fragment = ""
+	return parsed.String(), configured
 }
 
 func (s *Server) adminOverview(w http.ResponseWriter, _ *http.Request) {
