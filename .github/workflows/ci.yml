@@ -16,6 +16,9 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Verify Docker tag policy
+        run: bash scripts/test-docker-tag-policy.sh
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
