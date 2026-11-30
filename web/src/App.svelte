@@ -165,6 +165,7 @@
 
   type Config = {
     settings: Settings;
+    proxy_credentials_configured: boolean;
     providers: {
 	  subhd: {
 		enabled: boolean;
@@ -675,6 +676,7 @@
     }
     return {
       ...value,
+      proxy_credentials_configured: Boolean(value.proxy_credentials_configured),
       settings: {
         ...value.settings,
         media_roots: normalizeArray<string>(value.settings.media_roots),
@@ -2692,7 +2694,7 @@
             <label><span>首选格式</span><input bind:value={preferredFormatsText} placeholder="ass, srt, ssa" /></label>
             <label><span>字幕语言标记</span><input bind:value={config.settings.subtitle_language_tag} placeholder="zh-CN" /></label>
             <label><span>请求超时（秒）</span><input type="number" min="5" max="300" bind:value={config.settings.request_timeout_seconds} /></label>
-            <label><span>网络代理（可选）</span><input bind:value={config.settings.proxy_url} placeholder="http://192.168.1.1:7890" /></label>
+            <label><span>网络代理（可选）</span><input bind:value={config.settings.proxy_url} placeholder={config.proxy_credentials_configured ? '已配置；留空保持不变' : 'http://192.168.1.1:7890'} /></label>
             <label><span>最多搜索结果</span><input type="number" min="1" max="100" bind:value={config.settings.max_search_results} /></label>
           </div>
 		  <div class="credential-note">定时任务按失败次数采用 6 / 12 / 24 小时退避，不会每小时重复请求同一部无结果影片；顶部“立即扫描”会忽略等待时间，手动重新检查当前自动范围。</div>
