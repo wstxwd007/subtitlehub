@@ -1355,7 +1355,7 @@ func normalizeSettings(settings model.Settings) model.Settings {
 	if settings.MaxSearchResults <= 0 || settings.MaxSearchResults > 100 {
 		settings.MaxSearchResults = 30
 	}
-	if languageTag, err := validUploadLanguageTag(settings.SubtitleLanguageTag); err == nil {
+	if languageTag, err := safeSubtitleLanguageTag(settings.SubtitleLanguageTag); err == nil {
 		settings.SubtitleLanguageTag = languageTag
 	} else {
 		// Never allow a persisted or API-supplied language value to become part
