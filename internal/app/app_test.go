@@ -1370,7 +1370,7 @@ func TestSeriesUploadStopsAfterContextCancellationAndRecordsPartialResult(t *tes
 		t.Fatal(err)
 	}
 
-	ctx := &cancelAfterErrContext{Context: context.Background(), cancelAt: 4}
+	ctx := &cancelAfterErrContext{Context: context.Background(), cancelAt: 5}
 	result, err := application.UploadSubtitles(ctx, firstVideo, "series", "zh-CN", false, []MediaUploadFile{
 		{Name: "Example.Show.S01E01.srt", Content: []byte("1\\n00:00:01,000 --> 00:00:02,000\\n中文字幕\\n")},
 		{Name: "Example.Show.S01E02.srt", Content: []byte("1\\n00:00:01,000 --> 00:00:02,000\\n中文字幕\\n")},
