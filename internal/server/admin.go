@@ -13,6 +13,109 @@ import (
 	"github.com/wstxwd007/subtitlehub/internal/model"
 )
 
+type safeConfigResponse struct {
+	Settings  model.Settings       `json:"settings"`
+	Providers safeProviderSettings `json:"providers"`
+}
+
+type safeProviderSettings struct {
+	OpenSubtitles safeOpenSubtitlesSettings `json:"opensubtitles"`
+	ASSRT         safeASSRTSettings         `json:"assrt"`
+	SubHD         safeSubHDSettings         `json:"subhd"`
+	Custom        []safeCustomProviderSettings `json:"custom"`
+	Removed       []string `json:"removed_providers"`
+	SearchOrder   []string `json:"search_order"`
+	DownloadOrder []string `json:"download_order"`
+}
+
+type safeOpenSubtitlesSettings struct {
+	Enabled bool `json:"enabled"`
+	BaseURL string `json:"base_url"`
+	APIKey string `json:"api_key"`
+	APIKeyConfigured bool `json:"api_key_configured"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	PasswordConfigured bool `json:"password_configured"`
+}
+
+type safeASSRTSettings struct {
+	Enabled bool `json:"enabled"`
+	BaseURL string `json:"base_url"`
+	Token string `json:"token"`
+	TokenConfigured bool `json:"token_configured"`
+}
+
+type safeSubHDSettings struct {
+	Enabled bool `json:"enabled"`
+	BaseURL string `json:"base_url"`
+	MirrorURLs []string `json:"mirror_urls"`
+	Cookie string `json:"cookie"`
+	CookieConfigured bool `json:"cookie_configured"`
+	RequestIntervalSeconds int `json:"request_interval_seconds"`
+	TimeoutSeconds int `json:"timeout_seconds"`
+	CooldownSeconds int `json:"cooldown_seconds"`
+}
+
+type safeCustomProviderSettings struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Enabled bool `json:"enabled"`
+	BaseURL string `json:"base_url"`
+	MirrorURLs []string `json:"mirror_urls"`
+	Cookie string `json:"cookie"`
+	CookieConfigured bool `json:"cookie_configured"`
+	RequestIntervalSeconds int `json:"request_interval_seconds,omitempty"`
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+	CooldownSeconds int `json:"cooldown_seconds,omitempty"`
+	Token string `json:"token"`
+	TokenConfigured bool `json:"token_configured"`
+	APIKey string `json:"api_key"`
+	APIKeyConfigured bool `json:"api_key_configured"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	PasswordConfigured bool `json:"password_configured"`
+}
+
+func toSafeConfigResponse(config app.Config) safeConfigResponse {
+	providers := config.Providers
+	custom := make([]safeCustomProviderSettings, 0, len(providers.Custom))
+	for _, provider := range providers.Custom {
+		custom = append(custom, safeCustomProviderSettings{
+			ID: provider.ID, Name: provider.Name, Type: provider.Type, Enabled: provider.Enabled,
+			BaseURL: provider.BaseURL, MirrorURLs: append([]string{}, provider.MirrorURLs...),
+			CookieConfigured: provider.Cookie != "", RequestIntervalSeconds: provider.RequestIntervalSeconds,
+			TimeoutSeconds: provider.TimeoutSeconds, CooldownSeconds: provider.CooldownSeconds,
+			TokenConfigured: provider.Token != "", APIKeyConfigured: provider.APIKey != "",
+			Username: provider.Username, PasswordConfigured: provider.Password != "",
+		})
+	}
+	return safeConfigResponse{
+		Settings: config.Settings,
+		Providers: safeProviderSettings{
+			OpenSubtitles: safeOpenSubtitlesSettings{
+				Enabled: providers.OpenSubtitles.Enabled, BaseURL: providers.OpenSubtitles.BaseURL,
+				APIKeyConfigured: providers.OpenSubtitles.APIKey != "", Username: providers.OpenSubtitles.Username,
+				PasswordConfigured: providers.OpenSubtitles.Password != "",
+			},
+			ASSRT: safeASSRTSettings{
+				Enabled: providers.ASSRT.Enabled, BaseURL: providers.ASSRT.BaseURL,
+				TokenConfigured: providers.ASSRT.Token != "",
+			},
+			SubHD: safeSubHDSettings{
+				Enabled: providers.SubHD.Enabled, BaseURL: providers.SubHD.BaseURL,
+				MirrorURLs: append([]string{}, providers.SubHD.MirrorURLs...),
+				CookieConfigured: providers.SubHD.Cookie != "",
+				RequestIntervalSeconds: providers.SubHD.RequestIntervalSeconds,
+				TimeoutSeconds: providers.SubHD.TimeoutSeconds, CooldownSeconds: providers.SubHD.CooldownSeconds,
+			},
+			Custom: custom, Removed: append([]string{}, providers.Removed...),
+			SearchOrder: append([]string{}, providers.SearchOrder...),
+			DownloadOrder: append([]string{}, providers.DownloadOrder...),
+		},
+	}
+}
+
 func (s *Server) adminOverview(w http.ResponseWriter, _ *http.Request) {
 	overview := s.app.VersionedOverview(s.version)
 	overview.WebBundle = s.webBundle
@@ -20,7 +123,7 @@ func (s *Server) adminOverview(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) adminConfig(w http.ResponseWriter, _ *http.Request) {
-	writeAPI(w, http.StatusOK, s.app.Configuration())
+	writeAPI(w, http.StatusOK, toSafeConfigResponse(s.app.Configuration()))
 }
 
 func (s *Server) adminUpdateConfig(w http.ResponseWriter, r *http.Request) {
@@ -33,7 +136,7 @@ func (s *Server) adminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err)
 		return
 	}
-	writeAPI(w, http.StatusOK, s.app.Configuration())
+	writeAPI(w, http.StatusOK, toSafeConfigResponse(s.app.Configuration()))
 }
 
 func (s *Server) adminSearch(w http.ResponseWriter, r *http.Request) {
