@@ -1256,3 +1256,141 @@ func TestSeriesSubtitleUploadExpandsZIPAndUpdatesCachedLibrary(t *testing.T) {
 		t.Fatalf("cached library was not patched after upload: %+v", library)
 	}
 }
+
+
+type cancelAfterErrContext struct {
+	context.Context
+	calls    int
+	cancelAt int
+}
+
+func (c *cancelAfterErrContext) Err() error {
+	c.calls++
+	if c.calls >= c.cancelAt {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestSubtitleLanguageTagCannotEscapeMediaRootAndFailedWritesPreserveTargets(t *testing.T) {
+	root := t.TempDir()
+	mediaRoot := filepath.Join(root, "media")
+	if err := os.MkdirAll(mediaRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	videoPath := filepath.Join(mediaRoot, "Movie.mkv")
+	if err := os.WriteFile(videoPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	application, err := Open(filepath.Join(root, "data"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+
+	config := application.Configuration()
+	config.Settings.MediaRoots = []string{mediaRoot}
+	config.Settings.SubtitleLanguageTag = "../../outside"
+	if err := application.UpdateConfiguration(config); err != nil {
+		t.Fatal(err)
+	}
+	if got := application.Configuration().Settings.SubtitleLanguageTag; got != "zh-CN" {
+		t.Fatalf("unsafe configured language tag was not normalized: %q", got)
+	}
+	if _, err := application.mediaSubtitlePath(videoPath, "../../outside", "Movie.srt"); err == nil {
+		t.Fatal("unsafe language tag was accepted by mediaSubtitlePath")
+	}
+	if _, err := application.writeMediaSubtitle(videoPath, "../../outside", "Movie.srt", []byte("subtitle"), true); err == nil {
+		t.Fatal("unsafe language tag was accepted by subtitle writer")
+	}
+	outsidePath := filepath.Join(root, "outside.srt")
+	if _, err := os.Stat(outsidePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unsafe language tag created a path outside media root: %v", err)
+	}
+
+	target := subtitlePathForVideo(videoPath, "zh-CN", "Movie.srt")
+	oldContent := []byte("old subtitle")
+	if err := os.WriteFile(target, oldContent, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := application.writeMediaSubtitle(videoPath, "zh-CN", "Movie.srt", []byte("replacement"), false); err == nil {
+		t.Fatal("existing subtitle was overwritten without force")
+	}
+	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, oldContent) {
+		t.Fatalf("existing subtitle changed after rejected write: content=%q err=%v", got, err)
+	}
+
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := application.writeMediaSubtitle(videoPath, "zh-CN", "Movie.srt", []byte("replacement"), true); err == nil {
+		t.Fatal("write over a directory unexpectedly succeeded")
+	}
+	if info, err := os.Lstat(target); err != nil || !info.IsDir() {
+		t.Fatalf("failed atomic write damaged the existing target: info=%v err=%v", info, err)
+	}
+	entries, err := os.ReadDir(mediaRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".subtitlehub-") {
+			t.Fatalf("failed atomic write left a temporary file behind: %s", entry.Name())
+		}
+	}
+}
+
+func TestSeriesUploadStopsAfterContextCancellationAndRecordsPartialResult(t *testing.T) {
+	root := t.TempDir()
+	mediaRoot := filepath.Join(root, "media", "电视剧", "Example Show", "Season 01")
+	if err := os.MkdirAll(mediaRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	firstVideo := filepath.Join(mediaRoot, "Example.Show.S01E01.mkv")
+	secondVideo := filepath.Join(mediaRoot, "Example.Show.S01E02.mkv")
+	for _, path := range []string{firstVideo, secondVideo} {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	application, err := Open(filepath.Join(root, "data"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	config := application.Configuration()
+	config.Settings.MediaRoots = []string{filepath.Join(root, "media")}
+	if err := application.UpdateConfiguration(config); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := application.MediaLibrary(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := &cancelAfterErrContext{Context: context.Background(), cancelAt: 4}
+	result, err := application.UploadSubtitles(ctx, firstVideo, "series", "zh-CN", false, []MediaUploadFile{
+		{Name: "Example.Show.S01E01.srt", Content: []byte("1\\n00:00:01,000 --> 00:00:02,000\\n中文字幕\\n")},
+		{Name: "Example.Show.S01E02.srt", Content: []byte("1\\n00:00:01,000 --> 00:00:02,000\\n中文字幕\\n")},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation after first upload, got result=%+v err=%v", result, err)
+	}
+	if result.Uploaded != 1 || len(result.Outcomes) != 1 {
+		t.Fatalf("canceled upload did not preserve its completed outcome: %+v", result)
+	}
+	firstSubtitle := subtitlePathForVideo(firstVideo, "zh-CN", "Example.Show.S01E01.srt")
+	secondSubtitle := subtitlePathForVideo(secondVideo, "zh-CN", "Example.Show.S01E02.srt")
+	if _, err := os.Stat(firstSubtitle); err != nil {
+		t.Fatalf("first completed subtitle was not saved: %v", err)
+	}
+	if _, err := os.Stat(secondSubtitle); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("upload continued after cancellation: %v", err)
+	}
+	tasks := application.Tasks()
+	if len(tasks) == 0 || tasks[0].Status != model.TaskStatusPartial || !strings.Contains(tasks[0].Message, "已取消") {
+		t.Fatalf("partial canceled upload was not recorded accurately: %+v", tasks)
+	}
+}
