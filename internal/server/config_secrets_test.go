@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -69,5 +70,39 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 		if !bytes.Contains(body, []byte(flag)) {
 			t.Fatalf("admin config did not report secret presence %s: %s", flag, body)
 		}
+	}
+
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	updateRequest := httptest.NewRequest(http.MethodPut, "/api/admin/config", bytes.NewReader(envelope.Data))
+	updateRequest.Header.Set("Content-Type", "application/json")
+	updateResponse := httptest.NewRecorder()
+	New(application, "test", nil).Handler().ServeHTTP(updateResponse, updateRequest)
+	if updateResponse.Code != http.StatusOK {
+		t.Fatalf("saving secret-safe config response returned %d: %s", updateResponse.Code, updateResponse.Body.String())
+	}
+	for _, secret := range []string{
+		"opensubtitles-api-canary", "opensubtitles-password-canary",
+		"assrt-token-canary", "subhd-cookie-canary",
+		"proxy-user", "proxy-password", "proxy-token-canary",
+	} {
+		if bytes.Contains(updateResponse.Body.Bytes(), []byte(secret)) {
+			t.Fatalf("config update response leaked provider/proxy secret %q", secret)
+		}
+	}
+	persisted := application.Configuration()
+	if persisted.Providers.OpenSubtitles.APIKey != "opensubtitles-api-canary" ||
+		persisted.Providers.OpenSubtitles.Password != "opensubtitles-password-canary" ||
+		persisted.Providers.ASSRT.Token != "assrt-token-canary" ||
+		persisted.Providers.SubHD.Cookie != "subhd-cookie-canary" {
+		t.Fatal("saving the secret-safe config response erased stored provider credentials")
+	}
+	if !strings.Contains(persisted.Settings.ProxyURL, "proxy-user:proxy-password@") ||
+		!strings.Contains(persisted.Settings.ProxyURL, "token=proxy-token-canary") {
+		t.Fatalf("saving the secret-safe config response erased proxy credentials: %q", persisted.Settings.ProxyURL)
 	}
 }
