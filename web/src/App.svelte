@@ -1548,11 +1548,14 @@
 		};
 		if (id === 'subhd') providers.subhd = {
 			enabled: false, base_url: 'https://subhd.me', mirror_urls: ['https://subhd.one', 'https://subhd.top', 'https://subhd.cc'],
-			cookie: '', request_interval_seconds: 3, timeout_seconds: 30, cooldown_seconds: 120
+			cookie: '', cookie_configured: false, request_interval_seconds: 3, timeout_seconds: 30, cooldown_seconds: 120
 		};
-		if (id === 'assrt') providers.assrt = { enabled: false, base_url: 'https://api.assrt.net', token: '' };
+		if (id === 'assrt') providers.assrt = {
+			enabled: false, base_url: 'https://api.assrt.net', token: '', token_configured: false
+		};
 		if (id === 'opensubtitles') providers.opensubtitles = {
-			enabled: false, base_url: 'https://api.opensubtitles.com/api/v1', api_key: '', username: '', password: ''
+			enabled: false, base_url: 'https://api.opensubtitles.com/api/v1',
+			api_key: '', api_key_configured: false, username: '', password: '', password_configured: false
 		};
 		config = { ...config, providers };
 		const nextExpanded = { ...expandedProviders };
