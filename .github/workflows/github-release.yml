@@ -51,8 +51,18 @@ jobs:
               exit 0
             fi
           else
-            tag="$(git tag --list 'v[0-9]*' --sort=-version:refname | grep -E '^v[0-9]+\\.[0-9]+\\.[0-9]+
-
+            tag=""
+            while IFS= read -r candidate; do
+              if [[ "$candidate" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+                tag="$candidate"
+                break
+              fi
+            done < <(git tag --list 'v[0-9]*' --sort=-version:refname)
+            if [[ -z "$tag" ]]; then
+              echo "No stable version tag found" >&2
+              exit 1
+            fi
+          fi
           git rev-parse -q --verify "refs/tags/$tag" >/dev/null
 
           if [[ "$EVENT_NAME" == "push" ]]; then
