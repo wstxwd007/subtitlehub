@@ -1,106 +1,70 @@
 # SubtitleHub GitHub Governance Phase 1 Report
 
-- Execution date: 2026-11-29
+- Execution date: 2026-11-30
 - Repository: [wstxwd007/subtitlehub](https://github.com/wstxwd007/subtitlehub)
-- Base branch: `main`
-- Base commit: `1a37d5cb19c0561f8944649ec53b019e0091c830`
+- Base branch / SHA: `main` / `1a37d5cb19c0561f8944649ec53b019e0091c830`
 - Work branch: `docs/project-governance-phase1`
 - Pull request: [#16 — docs: establish Phase 1 project governance](https://github.com/wstxwd007/subtitlehub/pull/16)
-- PR state at report creation: Open, not merged.
+- Reviewed PR commit: `a712569e2bb1c2b5190258e2b7e4b7b19dae754d`
+- PR state at the reviewed commit: Open, not merged.
+
+> The SHA above identifies the commit whose Phase 1 contents were reviewed. This report intentionally does not attempt to record the final commit SHA that contains this report itself; the PR and GitHub commit history are authoritative for that value.
 
 ## 1. Actual changes
 
-The following five documentation files were added:
+Exactly five documentation files were added:
 
 | File | Contents |
 | --- | --- |
-| `AGENTS.md` | AI/developer collaboration rules, source-of-truth requirements, minimal-change and compatibility principles, quality gates, Docker Hub release protections, Git/PR workflow and security constraints |
-| `docs/PROJECT_STATUS.md` | v0.2.24 baseline, architecture, delivered capabilities, state/index versions, residual risks and Phase 1 acceptance state |
-| `SECURITY.md` | Supported-version posture, documented controls, no-built-in-auth limitation, vulnerability reporting and security review checklist |
-| `docs/ROADMAP.md` | Prioritized P0–P3 security, reliability, matching, compatibility and operations roadmap with delivery gates |
-| `SubtitleHub-GitHub-Governance-Phase1-Report.md` | This execution report |
+| `AGENTS.md` | Developer/agent workflow, compatibility, security and quality-gate rules |
+| `SECURITY.md` | Security posture, Provider credential exposure/storage risks and vulnerability reporting |
+| `SubtitleHub-GitHub-Governance-Phase1-Report.md` | This execution report and evidence summary |
+| `docs/PROJECT_STATUS.md` | v0.2.24 baseline, architecture, capabilities, risks and Phase 1 acceptance state |
+| `docs/ROADMAP.md` | Prioritized P0–P3 engineering roadmap |
 
-The first four files were committed in four sequential commits. Their final commit (before this report was added) was:
+All five are Markdown documentation files. No business source, application version, Dockerfile, Docker build script, Actions workflow, repository setting or production environment was changed. No image was built or published.
 
-`140ecd411a3881b00c6359997355faaed3eac447`
+## 2. Scope and compatibility
 
-The report was first committed as `72fe130428aa894bf3216e944222926336ff275b` and corrected in commit `1f1c76595b5079b075bb617d9fa920e9b0b2092f`. The PR head is the authoritative final Phase 1 commit; see the PR for its latest SHA.
+- The Phase 1 change is documentation-only.
+- Existing Docker Hub tags, multi-architecture build, OCI metadata, SBOM/provenance, manifest/version verification and smoke-test workflow were not modified.
+- The Docker Hub workflow excludes Markdown and `docs/**` from main-push builds; this documentation-only merge is not expected to publish an image or update `latest`.
+- CI has no corresponding Markdown path exclusion and is expected to run for the PR and the resulting main update.
+- No production QNAP operation or data migration was performed.
 
-## 2. Scope protection
+## 3. GitHub Actions evidence
 
-The final PR comparison against the recorded base commit shows exactly five added Markdown files:
+The reviewed commit `a712569e2bb1c2b5190258e2b7e4b7b19dae754d` was validated by [CI Run #51](https://github.com/wstxwd007/subtitlehub/actions/runs/46243992035):
 
-- `AGENTS.md`
-- `SECURITY.md`
-- `docs/PROJECT_STATUS.md`
-- `docs/ROADMAP.md`
+- Workflow: `CI`; event: `pull_request`.
+- Run status: `completed`; conclusion: `success`.
+- Job `verify`: `completed / success`.
+- Frontend: `npm ci`, `npm run check`, `npm test`, `npm run build`.
+- Backend: `go test ./...`, `go test -race ./...`, `go vet ./...`.
 
-No business source, application version, Dockerfile, Docker build script, Docker Hub workflow, repository settings, or production environment was changed. No image was built or published. The PR was not merged.
+Run #51's head SHA matched the reviewed PR commit exactly. The repository's `make verify` runs frontend install/check/test/build plus Go test and vet; it does **not** run Go Race Test. Race Test is a separate GitHub Actions CI step. No local `make verify` execution is claimed.
 
-The existing Docker Hub workflow was inspected. It retains its current tags, multi-architecture build, metadata, manifest/version verification and smoke-test behavior. Its Markdown/docs path exclusions remain unchanged.
+The documentation corrections made after the reviewed commit require their own latest-HEAD CI result before PR #16 is merged. That result is to be read from the PR's current head and Actions run, not inferred from Run #51.
 
-## 3. GitHub write-capability verification
+## 4. Security disclosure
 
-**Result: Successful**
+The current v0.2.24 implementation has no built-in administration authentication. The configuration API serializes Provider settings, including configured API keys, tokens, cookies and passwords; the configuration update response may also include those values. Provider credentials are persisted in the SQLite JSON state without application-layer encryption. The database, WAL and backups must therefore be treated as sensitive.
 
-The connected GitHub identity returned repository permissions including `admin=true` and `push=true`. Actual write operations succeeded:
+Some individual logging/error paths redact data, but comprehensive redaction across every Provider, task, API and diagnostic path has not been established. These are documented risks for v0.2.25 remediation, not claims that the current implementation is already protected.
 
-1. Created `docs/project-governance-phase1` from the recorded main commit.
-2. Created all four governance documents on that branch.
-3. Created PR #16 targeting `main`.
-4. Added this report to the same branch.
-
-This is an end-to-end verification of branch, content and PR write capability—not merely a permission inference. No repository settings or protected-branch rules were changed.
-
-## 4. GitHub Actions
-
-**Result: CI passed**
-
-The PR-triggered GitHub Actions CI run for commit `140ecd411a3881b00c6359997355faaed3eac447`:
-
-- Workflow: `CI`
-- Run: [#48](https://github.com/wstxwd007/subtitlehub/actions/runs/46243588952)
-- Final status: `completed`
-- Conclusion: `success`
-- Job: `verify` — success
-
-Completed steps:
-
-- Frontend: `npm ci`, `npm run check`, `npm test`, `npm run build` — passed.
-- Backend: `go test ./...`, `go test -race ./...`, `go vet ./...` — passed.
-
-The Docker Hub workflow was not invoked by the documentation-only diff because its existing path filters exclude Markdown and `docs/**`. This is expected and avoids unnecessary image publication. No Docker build or publish was attempted.
-
-A subsequent CI run for the report revision also completed successfully:
-- Run: [#50](https://github.com/wstxwd007/subtitlehub/actions/runs/46243805096)
-- Commit: `1f1c76595b5079b075bb617d9fa920e9b0b2092f`
-- Conclusion: `success`; frontend and backend verification steps both passed.
-
-Run #48 validates the four governance documents; Run #50 validates the report revision present at its commit. The final metadata correction is a further Markdown-only update; check the PR's latest Actions run for its corresponding validation.
-
-## 5. Acceptance and outstanding items
+## 5. Phase 1 acceptance
 
 | Item | Result |
 | --- | --- |
-| New AI development standard | Completed |
-| Project status document | Completed |
-| Security policy | Completed |
-| Roadmap | Completed |
-| Dedicated branch and PR | Completed |
-| GitHub write capability | Verified by successful writes |
-| PR CI for governance documents | Passed |
-| Docker Hub release workflow preserved | Verified by unchanged workflow file |
-| Docker image build/publish | Not run; out of scope |
-| Full NAS/production validation | Not run; explicitly out of scope |
-| PR review and merge | Outstanding; intentionally not performed |
+| Governance guide | Added |
+| Security policy | Added, including Provider credential risks |
+| Project status and roadmap | Added |
+| Exact five-file inventory | Corrected |
+| Reviewed commit SHA | Recorded without self-referential final SHA |
+| `make verify` vs Race Test description | Corrected |
+| CI for reviewed commit | Run #51 passed on exact reviewed SHA |
+| CI for final corrected PR HEAD | Must be confirmed before merge |
+| Business source / version / Docker workflow | Unchanged |
+| Production QNAP / repository settings | Untouched |
 
-### Remaining work
-
-- Review and merge PR #16 when the maintainer is ready; this task did not authorize merging.
-- Re-check CI for the latest PR head after this report commit is added.
-- Future roadmap work should be implemented in separate scoped PRs with the stated quality gates.
-- Revisit the documented lack of built-in administration authentication before any public-facing deployment.
-
-## 6. Final statement
-
-Phase 1 document creation, branch creation, PR creation and GitHub write capability verification succeeded. The CI run for the four governance documents passed. The PR remains open and unmerged. Docker Hub publishing and production systems were left untouched.
+Phase 1 is ready for final merge only after GitHub confirms the corrected PR HEAD has successful CI, remains based on current `main`, and has no merge conflict. The final merge commit SHA should be recorded in the project status or execution notes after merge, not pre-written into this self-referential report.
