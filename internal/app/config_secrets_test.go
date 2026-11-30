@@ -3,6 +3,7 @@ package app
 import (
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/wstxwd007/subtitlehub/internal/model"
@@ -16,6 +17,7 @@ func TestUpdateConfigurationPreservesOmittedProviderSecrets(t *testing.T) {
 	defer application.Close()
 
 	config := application.Configuration()
+	config.Settings.ProxyURL = "http://proxy-user:proxy-password@proxy.example:8080?token=proxy-token-canary"
 	config.Providers.OpenSubtitles.APIKey = "opensubtitles-api-canary"
 	config.Providers.OpenSubtitles.Password = "opensubtitles-password-canary"
 	config.Providers.ASSRT.Token = "assrt-token-canary"
@@ -30,6 +32,7 @@ func TestUpdateConfigurationPreservesOmittedProviderSecrets(t *testing.T) {
 	}
 
 	config = application.Configuration()
+	config.Settings.ProxyURL = "http://proxy.example:8080"
 	config.Providers.OpenSubtitles.Enabled = false
 	config.Providers.OpenSubtitles.APIKey = ""
 	config.Providers.OpenSubtitles.Password = ""
@@ -46,7 +49,12 @@ func TestUpdateConfigurationPreservesOmittedProviderSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	actual := application.Configuration().Providers
+	actualConfig := application.Configuration()
+	actual := actualConfig.Providers
+	if !strings.Contains(actualConfig.Settings.ProxyURL, "proxy-user:proxy-password@proxy.example:8080") ||
+		!strings.Contains(actualConfig.Settings.ProxyURL, "token=proxy-token-canary") {
+		t.Fatalf("proxy credentials were not preserved for the same proxy endpoint: %q", actualConfig.Settings.ProxyURL)
+	}
 	checks := map[string]string{
 		"OpenSubtitles API key": actual.OpenSubtitles.APIKey,
 		"OpenSubtitles password": actual.OpenSubtitles.Password,
