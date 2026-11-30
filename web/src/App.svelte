@@ -171,12 +171,13 @@
 		base_url: string;
 		mirror_urls: string[];
 		cookie: string;
+		cookie_configured: boolean;
 		request_interval_seconds: number;
 		timeout_seconds: number;
 		cooldown_seconds: number;
 	  };
-      assrt: { enabled: boolean; base_url: string; token: string };
-      opensubtitles: { enabled: boolean; base_url: string; api_key: string; username: string; password: string };
+      assrt: { enabled: boolean; base_url: string; token: string; token_configured: boolean };
+      opensubtitles: { enabled: boolean; base_url: string; api_key: string; api_key_configured: boolean; username: string; password: string; password_configured: boolean };
 	  custom: CustomProvider[];
 	  removed_providers: string[];
 	  search_order: string[];
@@ -192,13 +193,17 @@
 	base_url: string;
 	mirror_urls?: string[];
 	cookie?: string;
+	cookie_configured?: boolean;
 	request_interval_seconds?: number;
 	timeout_seconds?: number;
 	cooldown_seconds?: number;
 	token?: string;
+	token_configured?: boolean;
 	api_key?: string;
+	api_key_configured?: boolean;
 	username?: string;
 	password?: string;
+	password_configured?: boolean;
   };
 
   type SearchResult = {
@@ -2575,7 +2580,7 @@
 			<label><span>请求间隔（秒）</span><input type="number" min="2" max="60" bind:value={config.providers.subhd.request_interval_seconds} /><small>建议保持 3 秒或更慢；最大并发固定为 1。</small></label>
 			<label><span>请求超时（秒）</span><input type="number" min="5" max="300" bind:value={config.providers.subhd.timeout_seconds} /></label>
 			<label class="wide"><span>备用地址（每行一个）</span><textarea rows="3" value={config.providers.subhd.mirror_urls.join('\n')} on:input={updateSubHDMirrors} placeholder="https://subhd.one&#10;https://subhd.top&#10;https://subhd.cc"></textarea></label>
-			<label class="wide"><span>Cookie（可选）</span><input type="password" bind:value={config.providers.subhd.cookie} autocomplete="off" placeholder="浏览器访问站点后复制 Cookie；通常可留空" /><small>遇到验证码时 SubtitleHub 会停止并提示，不会自动绕过。仅在你已通过浏览器验证且站点允许时填写。</small></label>
+			<label class="wide"><span>Cookie（可选）</span><input type="password" bind:value={config.providers.subhd.cookie} autocomplete="off" placeholder={config.providers.subhd.cookie_configured ? '已保存；留空保持不变' : '浏览器访问站点后复制 Cookie；通常可留空'} /><small>遇到验证码时 SubtitleHub 会停止并提示，不会自动绕过。仅在你已通过浏览器验证且站点允许时填写。</small></label>
 			<label><span>失败冷却（秒）</span><input type="number" min="30" max="3600" bind:value={config.providers.subhd.cooldown_seconds} /></label>
 			<div class="credential-note wide">网页结构变化可能使此来源暂时失效；健康检测会验证搜索页解析，真实下载会在首次任务后更新状态。</div>
 		  </div>
@@ -2596,7 +2601,7 @@
 		  {#if expandedProviders.assrt}
           <div class="form-grid">
             <label><span>上游地址</span><input bind:value={config.providers.assrt.base_url} placeholder="https://api.assrt.net" /><small>默认保持官方根地址。</small></label>
-            <label><span>ASSRT Token</span><input type="password" bind:value={config.providers.assrt.token} autocomplete="off" placeholder="输入上游 Token" /><small>触发上游限频时会暂停该来源，并自动改用其他字幕源。</small></label>
+            <label><span>ASSRT Token</span><input type="password" bind:value={config.providers.assrt.token} autocomplete="off" placeholder={config.providers.assrt.token_configured ? '已保存；留空保持不变' : '输入上游 Token'} /><small>触发上游限频时会暂停该来源，并自动改用其他字幕源。</small></label>
           </div>
 		  {/if}
         </section>
@@ -2615,10 +2620,10 @@
 		  {#if expandedProviders.opensubtitles}
           <div class="form-grid">
             <label><span>API 地址</span><input bind:value={config.providers.opensubtitles.base_url} placeholder="https://api.opensubtitles.com/api/v1" /></label>
-			<label><span>API Key（搜索必填）</span><input type="password" bind:value={config.providers.opensubtitles.api_key} autocomplete="off" placeholder="OpenSubtitles API Key" /><small>只填写 API Key 时可以搜索，但不会用于自动下载。</small></label>
+			<label><span>API Key（搜索必填）</span><input type="password" bind:value={config.providers.opensubtitles.api_key} autocomplete="off" placeholder={config.providers.opensubtitles.api_key_configured ? '已保存；留空保持不变' : 'OpenSubtitles API Key'} /><small>只填写 API Key 时可以搜索，但不会用于自动下载。</small></label>
 			<label><span>用户名（下载必填）</span><input bind:value={config.providers.opensubtitles.username} autocomplete="username" /></label>
-			<label><span>密码（下载必填）</span><input type="password" bind:value={config.providers.opensubtitles.password} autocomplete="current-password" /></label>
-			{#if config.providers.opensubtitles.enabled && config.providers.opensubtitles.api_key && (!config.providers.opensubtitles.username || !config.providers.opensubtitles.password)}
+			<label><span>密码（下载必填）</span><input type="password" bind:value={config.providers.opensubtitles.password} autocomplete="current-password" placeholder={config.providers.opensubtitles.password_configured ? '已保存；留空保持不变' : ''} /></label>
+			{#if config.providers.opensubtitles.enabled && (config.providers.opensubtitles.api_key || config.providers.opensubtitles.api_key_configured) && (!config.providers.opensubtitles.username || (!config.providers.opensubtitles.password && !config.providers.opensubtitles.password_configured))}
 				<div class="credential-note wide">当前为“仅搜索”模式。扫描下载时会跳过 OpenSubtitles，并自动尝试下一个已启用字幕源。</div>
 			{/if}
           </div>
@@ -2642,14 +2647,14 @@
 			  <label><span>兼容协议</span><select bind:value={provider.type} on:change={() => updateCustomProviderType(index)}><option value="subhd">SubHD Web</option><option value="assrt">ASSRT 兼容</option><option value="opensubtitles">OpenSubtitles 兼容</option></select></label>
 			  <label class="wide"><span>{provider.type === 'subhd' ? '主地址' : 'API 地址'}</span><input bind:value={provider.base_url} /></label>
 			  {#if provider.type === 'assrt'}
-				<label class="wide"><span>Token</span><input type="password" bind:value={provider.token} autocomplete="off" /></label>
+				<label class="wide"><span>Token</span><input type="password" bind:value={provider.token} autocomplete="off" placeholder={provider.token_configured ? '已保存；留空保持不变' : ''} /></label>
 			  {:else if provider.type === 'opensubtitles'}
-				<label><span>API Key</span><input type="password" bind:value={provider.api_key} autocomplete="off" /></label>
+				<label><span>API Key</span><input type="password" bind:value={provider.api_key} autocomplete="off" placeholder={provider.api_key_configured ? '已保存；留空保持不变' : ''} /></label>
 				<label><span>用户名</span><input bind:value={provider.username} autocomplete="username" /></label>
-				<label><span>密码</span><input type="password" bind:value={provider.password} autocomplete="current-password" /></label>
+				<label><span>密码</span><input type="password" bind:value={provider.password} autocomplete="current-password" placeholder={provider.password_configured ? '已保存；留空保持不变' : ''} /></label>
 			  {:else}
 				<label class="wide"><span>备用地址（每行一个）</span><textarea rows="3" value={(provider.mirror_urls || []).join('\n')} on:input={(event) => updateSubHDMirrors(event, index)}></textarea></label>
-				<label class="wide"><span>Cookie（可选）</span><input type="password" bind:value={provider.cookie} autocomplete="off" /></label>
+				<label class="wide"><span>Cookie（可选）</span><input type="password" bind:value={provider.cookie} autocomplete="off" placeholder={provider.cookie_configured ? '已保存；留空保持不变' : ''} /></label>
 				<label><span>请求间隔（秒）</span><input type="number" min="2" max="60" bind:value={provider.request_interval_seconds} /></label>
 				<label><span>请求超时（秒）</span><input type="number" min="5" max="300" bind:value={provider.timeout_seconds} /></label>
 				<label><span>失败冷却（秒）</span><input type="number" min="30" max="3600" bind:value={provider.cooldown_seconds} /></label>
