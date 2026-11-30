@@ -44,7 +44,7 @@
 - Cookie：HttpOnly、SameSite=Lax（若交互验证允许则评估 Strict）、Path=/、无 Domain；HTTPS 时 Secure=true。密码、session、CSRF token 不写入 localStorage。
 - 登录、注销、会话过期、空闲超时、绝对超时、密码修改和管理员恢复均有明确行为。密码修改及恢复成功后撤销所有旧 session。
 - 登录失败使用 per-client + global 限速、指数退避和有界状态；来源地址只取 RemoteAddr，只有显式可信代理 CIDR 才解析转发头。不得信任任意 X-Forwarded-For。
-- HTTP LAN 兼容：允许受信任局域网内同源 HTTP 管理，但 UI 必须明确提示传输不加密；对非私有/非本地客户端不提供明文 HTTP 登录通道。HTTPS 可由应用直连 TLS 或明确配置的可信反向代理终止。
+- HTTP LAN 兼容：管理员完成初始化后，允许受信任局域网内同源 HTTP 管理，但 UI 必须持续提示传输不加密；对非私有/非本地客户端不提供明文 HTTP 登录通道。首次 bootstrap 必须经 HTTPS 或宿主机本机 CLI/exec 完成，不允许通过明文 HTTP 发送可抢占的一次性初始化 token。HTTPS 可由应用直连 TLS 或明确配置的可信反向代理终止。
 - 代理的 Host、Proto、Client IP 仅在 RemoteAddr 命中配置的 trusted proxy CIDR 后读取。不得从不可信 forwarded header 推断 HTTPS。
 
 ### 3.2 首次安全初始化与恢复
