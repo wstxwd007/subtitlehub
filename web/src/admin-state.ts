@@ -83,3 +83,9 @@ export function normalizeOverviewResponse<TProvider, TTask>(value: unknown): Nor
     recent_tasks: normalizeArray<TTask>(response.recent_tasks)
   };
 }
+
+export function mediaRefreshRetryDelay(failures: number): number {
+  const count = Number.isFinite(failures) ? Math.max(1, Math.trunc(failures)) : 1;
+  const exponent = Math.min(count - 1, 4);
+  return Math.min(1200 * 2 ** exponent, 15000);
+}

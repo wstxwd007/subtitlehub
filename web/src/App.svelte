@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { normalizeArray, normalizeMediaItems, normalizeOverviewResponse } from './admin-state';
+  import { mediaRefreshRetryDelay, normalizeArray, normalizeMediaItems, normalizeOverviewResponse } from './admin-state';
   import { buildMediaPageModel, mediaUnitItems, mediaUnitPoster } from './media-browser';
   import { embeddedChineseCoverageKnown, hasChineseSubtitleCoverage, type MediaStatusFilter } from './media-filter';
   import { cleanMediaPath, mediaBaseName, mediaOperationAnchor } from './media-folder';
@@ -470,6 +470,9 @@
   let mediaError = '';
 	let mediaRefreshStarting = false;
 	let mediaRefreshPollTimer: number | undefined;
+	let mediaRefreshPollFailures = 0;
+	let mediaRefreshPolling = false;
+	let mediaRefreshPollingStopped = false;
 	let embeddedCoverageKnown = false;
 	let missingChineseLabel = '缺外挂中文';
 	let missingChineseHint = '仅统计外挂字幕';
@@ -587,10 +590,12 @@
 	updateCompactSidebar();
 	sidebarMediaQuery.addEventListener('change', updateCompactSidebar);
 	overviewPollingStopped = false;
+	mediaRefreshPollingStopped = false;
 	void refreshOverview().finally(() => scheduleOverviewPoll());
 	return () => {
 		sidebarMediaQuery?.removeEventListener('change', updateCompactSidebar);
 		overviewPollingStopped = true;
+		mediaRefreshPollingStopped = true;
 		if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
 		if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
 		if (recentlyUpdatedTimer) window.clearTimeout(recentlyUpdatedTimer);
@@ -739,10 +744,10 @@
     }
   }
 
-  async function loadMedia(force = false) {
-    if (mediaLoading || (mediaLoaded && !force)) return;
+  async function loadMedia(force = false): Promise<boolean> {
+    if (mediaLoading || (mediaLoaded && !force)) return false;
 	const firstLoad = !mediaLoaded;
-	mediaLoading = firstLoad;
+	mediaLoading = true;
     try {
 		const response = await api<MediaLibrary>('/api/admin/media', {}, 15000);
 		mediaLibrary = {
@@ -754,8 +759,10 @@
 		mediaError = mediaLibrary.refresh?.phase === 'error' ? (mediaLibrary.refresh.error || '媒体目录刷新失败') : '';
 		if (firstLoad) mediaPage = 1;
 		if (mediaLibrary.refreshing || mediaLibrary.refresh?.running) scheduleMediaRefreshPoll();
+		return true;
     } catch (error) {
       mediaError = messageOf(error);
+	  return false;
     } finally {
       mediaLoading = false;
     }
@@ -765,6 +772,7 @@
 		if (mediaRefreshStarting || mediaLibrary?.refreshing) return;
 		if (full && !window.confirm('完整重建会重新读取所有 NFO、海报和字幕信息，媒体较多时可能需要数分钟。继续吗？')) return;
 		mediaRefreshStarting = true;
+		mediaRefreshPollFailures = 0;
 		mediaError = '';
 		try {
 			const status = await api<MediaRefreshStatus>('/api/admin/media/refresh?full=' + (full ? '1' : '0'), { method: 'POST', body: '{}' });
@@ -779,22 +787,36 @@
 	}
 
 	function scheduleMediaRefreshPoll(delay = 1200) {
+		if (mediaRefreshPollingStopped) return;
 		if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
 		mediaRefreshPollTimer = window.setTimeout(() => void pollMediaRefresh(), delay);
 	}
 
 	async function pollMediaRefresh() {
+		if (mediaRefreshPollingStopped || mediaRefreshPolling) return;
+		mediaRefreshPolling = true;
 		try {
 			const status = await api<MediaRefreshStatus>('/api/admin/media/refresh', {}, 10000);
 			if (mediaLibrary) mediaLibrary = { ...mediaLibrary, refreshing: status.running, refresh: status };
 			if (status.running) {
+				mediaRefreshPollFailures = 0;
 				scheduleMediaRefreshPoll();
 				return;
 			}
-			await loadMedia(true);
+			if (mediaLoading) {
+				scheduleMediaRefreshPoll();
+				return;
+			}
+			const loaded = await loadMedia(true);
+			if (!loaded) throw new Error(mediaError || '媒体库刷新结果暂时不可用');
+			mediaRefreshPollFailures = 0;
 			if (status.phase === 'error') mediaError = status.error || '媒体目录刷新失败';
 		} catch (error) {
 			mediaError = messageOf(error);
+			mediaRefreshPollFailures += 1;
+			scheduleMediaRefreshPoll(mediaRefreshRetryDelay(mediaRefreshPollFailures));
+		} finally {
+			mediaRefreshPolling = false;
 		}
 	}
 

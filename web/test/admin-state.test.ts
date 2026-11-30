@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { normalizeArray, normalizeMediaItems, normalizeOverviewResponse } from '../src/admin-state.ts';
+import { mediaRefreshRetryDelay, normalizeArray, normalizeMediaItems, normalizeOverviewResponse } from '../src/admin-state.ts';
 
 test('normalizes empty overview collections returned as null', () => {
   const overview = normalizeOverviewResponse<{ id: string }, { id: string }>({
@@ -55,4 +55,15 @@ test('drops malformed media rows before they reach folder and card derivation', 
   assert.equal(items.length, 1);
   assert.equal(items[0].id, '/media/Legacy.RMVB');
   assert.equal(items[0].media_id, '/media/Legacy.RMVB');
+});
+
+test('backs off media refresh polling after transient failures', () => {
+  assert.equal(mediaRefreshRetryDelay(0), 1200);
+  assert.equal(mediaRefreshRetryDelay(1), 1200);
+  assert.equal(mediaRefreshRetryDelay(2), 2400);
+  assert.equal(mediaRefreshRetryDelay(3), 4800);
+  assert.equal(mediaRefreshRetryDelay(4), 9600);
+  assert.equal(mediaRefreshRetryDelay(5), 15000);
+  assert.equal(mediaRefreshRetryDelay(99), 15000);
+  assert.equal(mediaRefreshRetryDelay(-1), 1200);
 });
