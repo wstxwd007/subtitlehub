@@ -200,6 +200,28 @@ func (a *App) UploadSubtitles(
 	return result, nil
 }
 
+// safeSubtitleLanguageTag validates a configurable filename component without
+// restricting users to the smaller language set offered by browser uploads.
+func safeSubtitleLanguageTag(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "zh-CN", nil
+	}
+	if len(value) > 35 || strings.HasPrefix(value, "-") || strings.HasSuffix(value, "-") ||
+		strings.HasPrefix(value, "_") || strings.HasSuffix(value, "_") ||
+		strings.Contains(value, "--") || strings.Contains(value, "__") {
+		return "", errors.New("字幕语言标记格式无效")
+	}
+	for _, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || char == '-' || char == '_' {
+			continue
+		}
+		return "", errors.New("字幕语言标记只能包含字母、数字、连字符或下划线")
+	}
+	return value, nil
+}
+
 func validUploadLanguageTag(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
