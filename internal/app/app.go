@@ -1324,7 +1324,11 @@ func normalizeSettings(settings model.Settings) model.Settings {
 	if settings.MaxSearchResults <= 0 || settings.MaxSearchResults > 100 {
 		settings.MaxSearchResults = 30
 	}
-	if settings.SubtitleLanguageTag == "" {
+	if languageTag, err := validUploadLanguageTag(settings.SubtitleLanguageTag); err == nil {
+		settings.SubtitleLanguageTag = languageTag
+	} else {
+		// Never allow a persisted or API-supplied language value to become part
+		// of a filesystem path. Fall back to the product's safe default.
 		settings.SubtitleLanguageTag = "zh-CN"
 	}
 	if settings.RequestTimeoutSeconds < 5 || settings.RequestTimeoutSeconds > 300 {
