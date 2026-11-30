@@ -42,6 +42,7 @@ type App struct {
 	downloadsMu     sync.Mutex
 	state           model.State
 	store           *store.Store
+	persistStateFn  func(model.State) error // injectable persistence seam for failure-path regression tests
 	providers       *providers.Manager
 	processor       subtitle.Processor
 	dataDir         string
@@ -264,19 +265,34 @@ func (a *App) UpdateConfiguration(config Config) error {
 		a.lifecycleMu.Unlock()
 		return err
 	}
-	oldManager := a.providers
-	a.state.Settings = settings
-	a.state.Providers = providerSettings
+
+	// Persist a candidate state before publishing it to readers or replacing the
+	// active provider manager. If SQLite rejects the write (for example, disk
+	// full or an I/O error), the current in-memory configuration and providers
+	// must remain the last durable version.
+	candidate := current
+	candidate.Settings = settings
+	candidate.Providers = providerSettings
 	if previousScanFingerprint != scanAttemptFingerprint(settings, providerSettings) {
-		a.state.ScanRecords = make(map[string]model.ScanRecord)
+		candidate.ScanRecords = make(map[string]model.ScanRecord)
 	}
+	candidate.UpdatedAt = time.Now()
+	if err := a.saveState(candidate); err != nil {
+		a.mu.Unlock()
+		manager.Close()
+		a.lifecycleMu.Unlock()
+		return err
+	}
+
+	oldManager := a.providers
+	a.state = candidate
+	a.stateSaveCount.Add(1)
 	a.providers = manager
 	a.processor.Formats = settings.PreferredFormats
-	err = a.persistLocked()
 	a.mu.Unlock()
 	oldManager.Close()
 	a.lifecycleMu.Unlock()
-	if err == nil && previousMediaFingerprint != mediaSettingsFingerprintFor(settings) {
+	if previousMediaFingerprint != mediaSettingsFingerprintFor(settings) {
 		a.InvalidateMediaIndex()
 		a.mu.RLock()
 		running := a.runCtx != nil
@@ -285,7 +301,7 @@ func (a *App) UpdateConfiguration(config Config) error {
 			a.StartMediaRefresh(false)
 		}
 	}
-	return err
+	return nil
 }
 
 func scanAttemptFingerprint(settings model.Settings, providerSettings model.ProviderSettings) string {
@@ -1227,11 +1243,19 @@ func (a *App) setLastDownloadPath(fileID int64, path, videoPath string) {
 
 func (a *App) persistLocked() error {
 	a.state.UpdatedAt = time.Now()
-	if err := a.store.Save(a.state); err != nil {
+	if err := a.saveState(a.state); err != nil {
 		return err
 	}
 	a.stateSaveCount.Add(1)
 	return nil
+}
+
+
+func (a *App) saveState(state model.State) error {
+	if a.persistStateFn != nil {
+		return a.persistStateFn(state)
+	}
+	return a.store.Save(state)
 }
 
 func (a *App) persistForContextLocked(ctx context.Context) error {
