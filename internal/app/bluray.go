@@ -655,6 +655,10 @@ func (a *App) resolveBluray(path string, requireSelected bool) (MediaItem, bool,
 }
 
 func (a *App) mediaSubtitlePath(path, language, name string) (string, error) {
+	language, err := validUploadLanguageTag(language)
+	if err != nil {
+		return "", err
+	}
 	item, disc, err := a.resolveBluray(path, true)
 	if err != nil {
 		return "", err

@@ -55,6 +55,12 @@ func (a *App) UploadSubtitles(
 	force bool,
 	files []MediaUploadFile,
 ) (MediaUploadResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return MediaUploadResult{}, err
+	}
 	videoPath, err := a.validateMediaVideoPath(requestedPath)
 	if err != nil {
 		return MediaUploadResult{}, err
@@ -119,7 +125,20 @@ func (a *App) UploadSubtitles(
 	a.mu.RUnlock()
 
 	result := MediaUploadResult{Scope: scope, Outcomes: make([]MediaUploadOutcome, 0, len(expanded))}
+	finish := func(canceled bool) {
+		if len(result.Outcomes) > 0 {
+			a.recordUploadTask(videoPath, result, canceled)
+		}
+		if result.Uploaded > 0 {
+			a.InvalidateMediaIndex()
+			a.StartMediaRefresh(false)
+		}
+	}
 	for _, upload := range expanded {
+		if err := ctx.Err(); err != nil {
+			finish(true)
+			return result, err
+		}
 		outcome := MediaUploadOutcome{SourceName: filepath.Base(upload.Name)}
 		target, matched := matchUploadedSubtitleTarget(upload.Name, videoPath, scope, targets, len(expanded))
 		if !matched {
@@ -131,6 +150,10 @@ func (a *App) UploadSubtitles(
 		}
 		outcome.VideoPath = target.Path
 		processed, processErr := processor.Process(ctx, model.DownloadedFile{Name: upload.Name, Content: upload.Content})
+		if err := ctx.Err(); err != nil {
+			finish(true)
+			return result, err
+		}
 		if processErr != nil {
 			outcome.Status = "failed"
 			outcome.Message = "字幕内容校验失败：" + processErr.Error()
@@ -173,11 +196,7 @@ func (a *App) UploadSubtitles(
 		a.clearScanRecord(target.Path)
 	}
 
-	a.recordUploadTask(videoPath, result)
-	if result.Uploaded > 0 {
-		a.InvalidateMediaIndex()
-		a.StartMediaRefresh(false)
-	}
+	finish(false)
 	return result, nil
 }
 
@@ -343,14 +362,17 @@ func (a *App) recordLocalUpload(name, destination, videoPath string) {
 	a.mu.Unlock()
 }
 
-func (a *App) recordUploadTask(target string, result MediaUploadResult) {
+func (a *App) recordUploadTask(target string, result MediaUploadResult, canceled bool) {
 	status := model.TaskStatusSuccess
 	if result.Uploaded == 0 {
 		status = model.TaskStatusFailed
-	} else if result.Failed > 0 || result.Unmatched > 0 {
+	} else if canceled || result.Failed > 0 || result.Unmatched > 0 {
 		status = model.TaskStatusPartial
 	}
 	message := fmt.Sprintf("本地上传完成：成功 %d，失败 %d，未匹配 %d", result.Uploaded, result.Failed, result.Unmatched)
+	if canceled {
+		message = fmt.Sprintf("本地上传已取消：成功 %d，失败 %d，未匹配 %d", result.Uploaded, result.Failed, result.Unmatched)
+	}
 	a.addTask(model.Task{
 		ID: randomHex(8), Type: model.TaskTypeUpload, Status: status, Target: target, Message: message,
 		Provider: "local-upload", ProviderNameSnapshot: "本地上传", ProviderType: "upload",

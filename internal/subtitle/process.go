@@ -37,6 +37,12 @@ type Processor struct {
 }
 
 func (p Processor) Process(ctx context.Context, input model.DownloadedFile) (model.DownloadedFile, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return model.DownloadedFile{}, err
+	}
 	if len(input.Content) == 0 {
 		return model.DownloadedFile{}, errors.New("downloaded subtitle is empty")
 	}
