@@ -507,6 +507,9 @@ func (a *App) recordProcessedDownload(ctx context.Context, fileID int64, clientN
 }
 
 func (a *App) SaveToDownloads(ctx context.Context, fileID int64) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	file, err := a.Download(ctx, fileID, "web")
 	if err != nil {
 		return "", err
