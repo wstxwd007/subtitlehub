@@ -436,8 +436,17 @@ func (a *App) Download(ctx context.Context, fileID int64, clientName string) (mo
 }
 
 func (a *App) download(ctx context.Context, fileID int64, clientName string) (model.DownloadedFile, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return model.DownloadedFile{}, err
+	}
 	file, err := a.downloadProcessed(ctx, fileID, clientName)
 	if err != nil {
+		return model.DownloadedFile{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return model.DownloadedFile{}, err
 	}
 	if err := a.recordProcessedDownload(ctx, fileID, clientName, file); err != nil {
@@ -447,6 +456,12 @@ func (a *App) download(ctx context.Context, fileID int64, clientName string) (mo
 }
 
 func (a *App) downloadProcessed(ctx context.Context, fileID int64, _ string) (model.DownloadedFile, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return model.DownloadedFile{}, err
+	}
 	ref, ok := a.FileRef(fileID)
 	if !ok {
 		return model.DownloadedFile{}, errors.New("字幕记录已过期，请重新搜索")
@@ -460,8 +475,14 @@ func (a *App) downloadProcessed(ctx context.Context, fileID int64, _ string) (mo
 	if err != nil {
 		return model.DownloadedFile{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return model.DownloadedFile{}, err
+	}
 	file, err = processor.Process(ctx, file)
 	if err != nil {
+		return model.DownloadedFile{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return model.DownloadedFile{}, err
 	}
 	return file, nil
@@ -488,6 +509,9 @@ func (a *App) recordProcessedDownload(ctx context.Context, fileID int64, clientN
 func (a *App) SaveToDownloads(ctx context.Context, fileID int64) (string, error) {
 	file, err := a.Download(ctx, fileID, "web")
 	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	a.downloadsMu.Lock()
