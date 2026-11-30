@@ -122,6 +122,45 @@ func toSafeConfigResponse(config app.Config) safeConfigResponse {
 }
 
 
+
+func (config safeConfigResponse) toAppConfig() app.Config {
+	providers := config.Providers
+	custom := make([]model.CustomProviderSettings, 0, len(providers.Custom))
+	for _, provider := range providers.Custom {
+		custom = append(custom, model.CustomProviderSettings{
+			ID: provider.ID, Name: provider.Name, Type: provider.Type, Enabled: provider.Enabled,
+			BaseURL: provider.BaseURL, MirrorURLs: append([]string{}, provider.MirrorURLs...),
+			Cookie: provider.Cookie, RequestIntervalSeconds: provider.RequestIntervalSeconds,
+			TimeoutSeconds: provider.TimeoutSeconds, CooldownSeconds: provider.CooldownSeconds,
+			Token: provider.Token, APIKey: provider.APIKey, Username: provider.Username,
+			Password: provider.Password,
+		})
+	}
+	return app.Config{
+		Settings: config.Settings,
+		Providers: model.ProviderSettings{
+			OpenSubtitles: model.OpenSubtitlesSettings{
+				Enabled: providers.OpenSubtitles.Enabled, BaseURL: providers.OpenSubtitles.BaseURL,
+				APIKey: providers.OpenSubtitles.APIKey, Username: providers.OpenSubtitles.Username,
+				Password: providers.OpenSubtitles.Password,
+			},
+			ASSRT: model.ASSRTSettings{
+				Enabled: providers.ASSRT.Enabled, BaseURL: providers.ASSRT.BaseURL,
+				Token: providers.ASSRT.Token,
+			},
+			SubHD: model.SubHDSettings{
+				Enabled: providers.SubHD.Enabled, BaseURL: providers.SubHD.BaseURL,
+				MirrorURLs: append([]string{}, providers.SubHD.MirrorURLs...), Cookie: providers.SubHD.Cookie,
+				RequestIntervalSeconds: providers.SubHD.RequestIntervalSeconds,
+				TimeoutSeconds: providers.SubHD.TimeoutSeconds, CooldownSeconds: providers.SubHD.CooldownSeconds,
+			},
+			Custom: custom, Removed: append([]string{}, providers.Removed...),
+			SearchOrder: append([]string{}, providers.SearchOrder...),
+			DownloadOrder: append([]string{}, providers.DownloadOrder...),
+		},
+	}
+}
+
 func redactProxyURL(value string) (string, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -151,12 +190,12 @@ func (s *Server) adminConfig(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) adminUpdateConfig(w http.ResponseWriter, r *http.Request) {
-	var config app.Config
-	if err := decodeJSON(r, &config); err != nil {
+	var request safeConfigResponse
+	if err := decodeJSON(r, &request); err != nil {
 		writeAPIError(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.app.UpdateConfiguration(config); err != nil {
+	if err := s.app.UpdateConfiguration(request.toAppConfig()); err != nil {
 		writeAPIError(w, http.StatusBadRequest, err)
 		return
 	}
