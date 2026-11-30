@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/wstxwd007/subtitlehub/internal/app"
+	"github.com/wstxwd007/subtitlehub/internal/model"
 )
 
 func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
@@ -25,6 +26,13 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 	config.Providers.OpenSubtitles.Password = "opensubtitles-password-canary"
 	config.Providers.ASSRT.Token = "assrt-token-canary"
 	config.Providers.SubHD.Cookie = "subhd-cookie-canary"
+	config.Providers.Custom = []model.CustomProviderSettings{{
+		ID: "custom-canary", Name: "Custom Canary", Type: "opensubtitles",
+		Enabled: true, BaseURL: "https://provider.example",
+		Cookie: "custom-cookie-canary", Token: "custom-token-canary",
+		APIKey: "custom-api-canary", Username: "custom-user",
+		Password: "custom-password-canary",
+	}}
 	if err := application.UpdateConfiguration(config); err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +52,7 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 		"opensubtitles-api-canary", "opensubtitles-password-canary",
 		"assrt-token-canary", "subhd-cookie-canary",
 		"proxy-user", "proxy-password", "proxy-token-canary",
+		"custom-cookie-canary", "custom-token-canary", "custom-api-canary", "custom-password-canary",
 	} {
 		if bytes.Contains(body, []byte(secret)) || strings.Contains(string(body), secret) {
 			t.Fatalf("admin config leaked provider secret %q: %s", secret, body)
