@@ -167,6 +167,9 @@ func (a *App) MediaLibrary(ctx context.Context) (MediaLibrary, error) {
 }
 
 func (a *App) DownloadBestForMedia(ctx context.Context, requestedPath string, force bool) (MediaDownloadResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	videoPath, err := a.validateMediaVideoPath(requestedPath)
 	if err != nil {
 		return MediaDownloadResult{}, err
@@ -236,6 +239,9 @@ func (a *App) DownloadBestForMedia(ctx context.Context, requestedPath string, fo
 }
 
 func (a *App) SaveSearchResultForMedia(ctx context.Context, requestedPath string, fileID int64, force bool) (MediaDownloadResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	videoPath, err := a.validateMediaVideoPath(requestedPath)
 	if err != nil {
 		return MediaDownloadResult{}, err
@@ -349,6 +355,9 @@ func (a *App) mediaIgnored(videoPath string, identity mediaIdentityInfo) (bool, 
 }
 
 func (a *App) saveSubtitleForMedia(ctx context.Context, videoPath string, fileID int64, force bool, clientName string) (MediaDownloadResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ref, ok := a.FileRef(fileID)
 	if !ok {
 		return MediaDownloadResult{}, errors.New("字幕记录已过期，请重新搜索")
