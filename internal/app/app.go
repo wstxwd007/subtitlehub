@@ -231,14 +231,21 @@ func (a *App) UpdateConfiguration(config Config) error {
 	providerSettings := normalizeProviders(config.Providers)
 	openSubtitlesRemoved := providerIDListed(providerSettings.Removed, "opensubtitles")
 	assrtRemoved := providerIDListed(providerSettings.Removed, "assrt")
-	if providerSettings.OpenSubtitles.APIKey == "" && config.Providers.OpenSubtitles.Enabled && !openSubtitlesRemoved {
+	subhdRemoved := providerIDListed(providerSettings.Removed, "subhd")
+	// Empty secret fields mean "leave unchanged" for existing providers. This
+	// lets the API omit credentials from responses without erasing them when
+	// the user saves unrelated settings or temporarily disables a provider.
+	if providerSettings.OpenSubtitles.APIKey == "" && !openSubtitlesRemoved {
 		providerSettings.OpenSubtitles.APIKey = current.Providers.OpenSubtitles.APIKey
 	}
-	if providerSettings.OpenSubtitles.Password == "" && config.Providers.OpenSubtitles.Enabled && !openSubtitlesRemoved {
+	if providerSettings.OpenSubtitles.Password == "" && !openSubtitlesRemoved {
 		providerSettings.OpenSubtitles.Password = current.Providers.OpenSubtitles.Password
 	}
-	if providerSettings.ASSRT.Token == "" && config.Providers.ASSRT.Enabled && !assrtRemoved {
+	if providerSettings.ASSRT.Token == "" && !assrtRemoved {
 		providerSettings.ASSRT.Token = current.Providers.ASSRT.Token
+	}
+	if providerSettings.SubHD.Cookie == "" && !subhdRemoved {
+		providerSettings.SubHD.Cookie = current.Providers.SubHD.Cookie
 	}
 	currentCustom := make(map[string]model.CustomProviderSettings, len(current.Providers.Custom))
 	for _, provider := range current.Providers.Custom {
@@ -246,8 +253,11 @@ func (a *App) UpdateConfiguration(config Config) error {
 	}
 	for index := range providerSettings.Custom {
 		previous, exists := currentCustom[providerSettings.Custom[index].ID]
-		if !exists || !providerSettings.Custom[index].Enabled {
+		if !exists {
 			continue
+		}
+		if providerSettings.Custom[index].Cookie == "" {
+			providerSettings.Custom[index].Cookie = previous.Cookie
 		}
 		if providerSettings.Custom[index].Token == "" {
 			providerSettings.Custom[index].Token = previous.Token
