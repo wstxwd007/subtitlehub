@@ -49,6 +49,13 @@
 6. **供应链与发布凭据**：Docker Hub 发布依赖 GitHub Actions Secrets 和上游 Actions；需定期审查凭据权限、第三方 Action 版本与发布记录。
 7. **测试状态**：本次 Phase 1 为文档治理，没有执行完整 `make verify` 或镜像构建；本 PR 的 CI 状态应以 GitHub Actions 实际结果为准。
 
+## Phase 1 合并记录
+
+- PR #16 已于 2026-11-30 合并。
+- Merge commit SHA：`04b56d6a154c612eca2dc7f03146e598b4ffe47d`。
+- 合并前修订 HEAD 的 CI Run #80 已成功；Run head SHA：`75c864e5e43e2fc44f79c2e0b8c31e29dd6b37a3`。
+- 合并仅包含五个 Markdown 文件；未修改业务源码、应用版本、Docker 构建/发布工作流、仓库设置或生产环境。
+
 ## 验收状态（Phase 1）
 
 - [x] 版本、架构和主要能力根据 main 文档核对。
