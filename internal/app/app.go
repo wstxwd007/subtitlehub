@@ -42,6 +42,7 @@ type App struct {
 	downloadsMu     sync.Mutex
 	state           model.State
 	store           *store.Store
+	persistStateFn  func(model.State) error // injectable persistence seam for failure-path regression tests
 	providers       *providers.Manager
 	processor       subtitle.Processor
 	dataDir         string
@@ -1242,11 +1243,19 @@ func (a *App) setLastDownloadPath(fileID int64, path, videoPath string) {
 
 func (a *App) persistLocked() error {
 	a.state.UpdatedAt = time.Now()
-	if err := a.store.Save(a.state); err != nil {
+	if err := a.saveState(a.state); err != nil {
 		return err
 	}
 	a.stateSaveCount.Add(1)
 	return nil
+}
+
+
+func (a *App) saveState(state model.State) error {
+	if a.persistStateFn != nil {
+		return a.persistStateFn(state)
+	}
+	return a.store.Save(state)
 }
 
 func (a *App) persistForContextLocked(ctx context.Context) error {
