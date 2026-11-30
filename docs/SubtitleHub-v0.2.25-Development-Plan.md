@@ -136,7 +136,7 @@
 - Actions 使用最小权限；第三方 Action 版本固定到完整 SHA 并有版本注释；Docker build input、基础镜像 digest、构建参数、源 commit 和 provenance 关联可追溯。
 - 保留现有 Go Race、Go Vet、前端测试/构建、Dockerfile 测试、双架构构建、镜像元数据校验、SBOM、Provenance 和 Smoke Test。
 - Candidate 镜像使用不可变 SHA/tag；扫描与 smoke test 通过后才可由维护者批准晋升。此开发阶段不得发布正式 tag、不得覆盖 `latest`。
-- main branch protection / repository Settings 的实际修改需要单独授权；本任务只提供建议，不修改规则。
+- 当前 GitHub branch API 对 main 返回 `protected=false`，且 required status checks 未启用；本次未修改该设置。main branch protection / repository Settings 的实际修改需要单独授权；本设计只提出建议。
 
 ## 4. 测试契约与候选版本验收
 
