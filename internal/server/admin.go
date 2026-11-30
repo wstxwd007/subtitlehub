@@ -6,10 +6,10 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"strings"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/wstxwd007/subtitlehub/internal/app"
 	"github.com/wstxwd007/subtitlehub/internal/model"
@@ -83,7 +83,8 @@ type safeCustomProviderSettings struct {
 func toSafeConfigResponse(config app.Config) safeConfigResponse {
 	providers := config.Providers
 	settings := config.Settings
-	settings.ProxyURL, proxyCredentialsConfigured := redactProxyURL(settings.ProxyURL)
+	redactedProxyURL, proxyCredentialsConfigured := redactProxyURL(settings.ProxyURL)
+	settings.ProxyURL = redactedProxyURL
 	custom := make([]safeCustomProviderSettings, 0, len(providers.Custom))
 	for _, provider := range providers.Custom {
 		custom = append(custom, safeCustomProviderSettings{
