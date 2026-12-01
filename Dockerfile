@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -ldflags="-s -w -X main.version=${APP_VERSION}" \
       -o /out/subtitlehub ./cmd/subtitlehub
 
-FROM alpine:3.23
+FROM alpine:3.24
 RUN apk add --no-cache \
       7zip \
       ca-certificates \
