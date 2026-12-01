@@ -305,7 +305,7 @@ func (a *App) SetMediaIgnored(requestedPath string, ignored bool) (MediaIgnoreRe
 		identity.seriesKey = strings.ToLower(filepath.ToSlash(identity.directoryPath) + "|" + label)
 	}
 	a.mu.Lock()
-	next := CloneJSON(a.state)
+	next := cloneState(a.state)
 	filtered := make([]model.IgnoredMediaRule, 0, len(next.IgnoredMedia))
 	for _, rule := range next.IgnoredMedia {
 		matches := rule.Scope == scope
