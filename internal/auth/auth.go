@@ -51,6 +51,10 @@ type Manager struct {
  now func() time.Time
 }
 
+func NewForRecovery(path string)(*Manager,error){
+ if strings.TrimSpace(path)==""{return nil,errors.New("administrator state path is required")}
+ return &Manager{path:path,sessions:make(map[string]session),attempts:make(map[string]loginAttempt),hashSlots:make(chan struct{},maxConcurrentHashes),now:time.Now},nil
+}
 func Open(path string)(*Manager,error){
  if strings.TrimSpace(path)=="" { return nil,errors.New("administrator state path is required") }
  m:=&Manager{path:path,sessions:make(map[string]session),attempts:make(map[string]loginAttempt),hashSlots:make(chan struct{},maxConcurrentHashes),now:time.Now}

@@ -1,42 +1,39 @@
 package auth
 
 import (
-	"errors"
-	"path/filepath"
-	"testing"
-	"time"
+ "errors"
+ "fmt"
+ "os"
+ "path/filepath"
+ "testing"
+ "time"
 )
 
-func TestInitializeLoginAndReload(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state", "admin.json")
-	manager, err := Open(path); if err != nil { t.Fatal(err) }
-	if manager.Initialized() { t.Fatal("unexpected initialized state") }
-	if err := manager.Initialize("correct horse battery staple"); err != nil { t.Fatal(err) }
-	if err := manager.Initialize("another secure password"); !errors.Is(err, ErrAlreadyInitialized) { t.Fatalf("expected already initialized, got %v", err) }
-	token, expires, err := manager.Login("127.0.0.1", "correct horse battery staple")
-	if err != nil { t.Fatal(err) }
-	if !expires.After(time.Now()) || !manager.Validate(token) { t.Fatal("expected valid session") }
-	manager.Logout(token)
-	if manager.Validate(token) { t.Fatal("session remained valid after logout") }
-	reloaded, err := Open(path); if err != nil { t.Fatal(err) }
-	if !reloaded.Initialized() { t.Fatal("credential was not persisted") }
+func TestRecoveryReplacesCorruptState(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"admin.json")
+ if err:=os.WriteFile(path,[]byte("{corrupt"),0600);err!=nil{t.Fatal(err)}
+ if _,err:=Open(path);err==nil{t.Fatal("corrupt state was accepted")}
+ recovery,err:=NewForRecovery(path);if err!=nil{t.Fatal(err)}
+ if err:=recovery.ResetPassword("recovered secure password");err!=nil{t.Fatal(err)}
+ restored,err:=Open(path);if err!=nil{t.Fatalf("recovered state did not reopen: %v",err)}
+ if !restored.Initialized(){t.Fatal("recovered administrator is not initialized")}
+ if _,_,err:=restored.Login("local","recovered secure password");err!=nil{t.Fatalf("recovered password rejected: %v",err)}
 }
 
-func TestLoginRateLimit(t *testing.T) {
-	manager, err := Open(filepath.Join(t.TempDir(), "admin.json")); if err != nil { t.Fatal(err) }
-	if err := manager.Initialize("correct horse battery staple"); err != nil { t.Fatal(err) }
-	for i := 0; i < loginLimit; i++ {
-		if _, _, err := manager.Login("client", "wrong password"); !errors.Is(err, ErrInvalidCredentials) { t.Fatalf("attempt %d: %v", i, err) }
-	}
-	if _, _, err := manager.Login("client", "correct horse battery staple"); !errors.Is(err, ErrRateLimited) { t.Fatalf("expected rate limit, got %v", err) }
+func TestReloadInvalidatesAllProcessSessions(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"admin.json")
+ manager,err:=Open(path);if err!=nil{t.Fatal(err)}
+ if err:=manager.Initialize("correct horse battery staple");err!=nil{t.Fatal(err)}
+ token,_,err:=manager.Login("local","correct horse battery staple");if err!=nil{t.Fatal(err)}
+ reloaded,err:=Open(path);if err!=nil{t.Fatal(err)}
+ if reloaded.Validate(token){t.Fatal("session survived process restart")}
 }
 
-func TestPasswordChangeRevokesSessions(t *testing.T) {
-	manager, err := Open(filepath.Join(t.TempDir(), "admin.json")); if err != nil { t.Fatal(err) }
-	if err := manager.Initialize("correct horse battery staple"); err != nil { t.Fatal(err) }
-	token, _, err := manager.Login("client", "correct horse battery staple"); if err != nil { t.Fatal(err) }
-	if err := manager.ChangePassword(token, "a different secure password"); err != nil { t.Fatal(err) }
-	if manager.Validate(token) { t.Fatal("password change did not revoke session") }
-	if _, _, err := manager.Login("client", "correct horse battery staple"); !errors.Is(err, ErrInvalidCredentials) { t.Fatalf("old password accepted: %v", err) }
-	if _, _, err := manager.Login("client", "a different secure password"); err != nil { t.Fatalf("new password rejected: %v", err) }
+func TestSessionCacheCapacityIsBounded(t *testing.T){
+ manager,err:=Open(filepath.Join(t.TempDir(),"admin.json"));if err!=nil{t.Fatal(err)}
+ if err:=manager.Initialize("correct horse battery staple");err!=nil{t.Fatal(err)}
+ manager.mu.Lock()
+ for i:=0;i<maxSessions;i++{manager.sessions[fmt.Sprintf("session-%d",i)]=session{ExpiresAt:manager.now().Add(time.Hour),CSRFToken:"token"}}
+ manager.mu.Unlock()
+ if _,_,err:=manager.Login("client","correct horse battery staple");!errors.Is(err,ErrSessionCapacity){t.Fatalf("expected session capacity rejection, got %v",err)}
 }

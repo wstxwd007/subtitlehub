@@ -61,7 +61,13 @@ func runAdminCommand(args []string) error {
  dataDir:=env("SUBTITLEHUB_DATA_DIR","/data")
  for i:=1;i<len(args);i++{if args[i]=="--data-dir"&&i+1<len(args){dataDir=args[i+1];i++}else{return fmt.Errorf("unknown admin argument %q",args[i])}}
  if !term.IsTerminal(int(os.Stdin.Fd())){return errors.New("administrator password input requires an interactive local terminal")}
- manager,err:=auth.Open(filepath.Join(dataDir,"admin-auth.json"));if err!=nil{return fmt.Errorf("administrator authentication state is unreadable; refusing recovery: %w",err)}
+ statePath:=filepath.Join(dataDir,"admin-auth.json")
+ manager,err:=auth.Open(statePath)
+ if err!=nil {
+  if operation!="reset-password" { return fmt.Errorf("administrator authentication state is unreadable; refusing initialization: %w",err) }
+  manager,err=auth.NewForRecovery(statePath)
+  if err!=nil{return fmt.Errorf("prepare local password recovery: %w",err)}
+ }
  if operation!="init"&&operation!="reset-password"{return fmt.Errorf("unknown admin operation %q",operation)}
  if operation=="init"&&manager.Initialized(){return errors.New("administrator is already initialized; use reset-password for local recovery")}
  fmt.Fprint(os.Stderr,"New administrator password (12+ characters): ")

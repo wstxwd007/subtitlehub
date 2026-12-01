@@ -39,6 +39,9 @@ func TestAdminRoutesRequireSessionAndHealthRemainsPublic(t *testing.T){
  authorizedRequest:=localRequest(http.MethodGet,"/api/admin/overview",nil);authorizedRequest.AddCookie(cookies[0])
  authorized:=httptest.NewRecorder();handler.ServeHTTP(authorized,authorizedRequest)
  if authorized.Code!=http.StatusOK{t.Fatalf("authenticated admin status=%d body=%s",authorized.Code,authorized.Body.String())}
+ writeWithoutCSRF:=localRequest(http.MethodPost,"/api/admin/scan",strings.NewReader(`{}`));writeWithoutCSRF.AddCookie(cookies[0]);writeWithoutCSRF.Header.Set("Origin","http://127.0.0.1")
+ writeDenied:=httptest.NewRecorder();handler.ServeHTTP(writeDenied,writeWithoutCSRF)
+ if writeDenied.Code!=http.StatusForbidden{t.Fatalf("admin mutation without CSRF returned %d",writeDenied.Code)}
  noCSRF:=localRequest(http.MethodPost,"/api/auth/logout",nil);noCSRF.AddCookie(cookies[0]);noCSRF.Header.Set("Origin","http://127.0.0.1")
  denied:=httptest.NewRecorder();handler.ServeHTTP(denied,noCSRF)
  if denied.Code!=http.StatusForbidden{t.Fatalf("logout without CSRF returned %d",denied.Code)}

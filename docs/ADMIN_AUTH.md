@@ -21,3 +21,24 @@ Passwords are read without terminal echo and are not accepted as command-line ar
 If the authentication state exists but is unreadable or corrupt, the service refuses to start. Do not delete the file to bypass authentication; restore it from a trusted backup or use a separately validated recovery procedure.
 
 The login cookie is HttpOnly and SameSite=Strict. The HTTPS/proxy Secure-cookie decision and CSRF/Origin/Host enforcement are completed in Module B.
+
+## HTTP and reverse-proxy boundary
+
+Direct NAS/LAN HTTP remains supported by default for private IPs, loopback, single-label LAN hostnames, and `.local`/`.lan`/`.home` names. Public DNS names must be explicitly listed:
+
+```text
+SUBTITLEHUB_ALLOWED_HOSTS=subtitle.example.com,nas.lan,192.168.1.20
+```
+
+A reverse proxy is trusted only when its source IP/CIDR is explicitly configured:
+
+```text
+SUBTITLEHUB_TRUSTED_PROXIES=172.18.0.10/32,127.0.0.1
+SUBTITLEHUB_ALLOWED_HOSTS=subtitle.example.com
+```
+
+Only those trusted peers may supply `X-Forwarded-Host` and `X-Forwarded-Proto`; all such headers from other peers are ignored. Do not list the entire LAN as trusted unless every device on that network is an administrative proxy. The proxy must overwrite forwarded headers and pass a single canonical host and scheme.
+
+Set `SUBTITLEHUB_FORCE_HTTPS=true` only when HTTPS is available at the service or trusted proxy. It redirects safe browser requests and rejects insecure state-changing requests. Leave it unset for direct home-NAS HTTP access.
+
+All state-changing `/api/*` requests require a same-origin `Origin` and an authenticated session with its synchronizer CSRF token in `X-CSRF-Token`. Browser requests receive the token from the authenticated status/login response. Untrusted `X-Forwarded-*` headers never enable HTTPS cookies or alter the allowed host.
