@@ -78,6 +78,11 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, errors.New("接口不存在"))
 		return
 	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 	if name == "" || name == "." {
 		name = "index.html"
