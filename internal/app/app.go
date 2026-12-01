@@ -461,14 +461,7 @@ func (a *App) searchAndRegister(ctx context.Context, request model.SearchRequest
 	if providerErrors == nil {
 		providerErrors = make(map[string]string)
 	}
-	a.mu.Lock()
-	for index := range result {
-		result[index].ScoreReasons = append([]string{}, result[index].ScoreReasons...)
-		result[index].MatchGradeReasons = append([]string{}, result[index].MatchGradeReasons...)
-		result[index].FileID = a.registerFileRefLocked(result[index])
-	}
-	err := a.persistForContextLocked(ctx)
-	a.mu.Unlock()
+	err := a.registerSearchResults(result)
 	return result, providerErrors, SearchThresholds{settings.MinimumScore, settings.MinimumMatchGrade}, err
 }
 
@@ -559,7 +552,7 @@ func (a *App) recordProcessedDownload(ctx context.Context, fileID int64, clientN
 		batch.dirty = true
 		return nil
 	}
-	next := CloneJSON(a.state)
+	next := cloneState(a.state)
 	next.Downloads = append([]model.DownloadRecord{record}, next.Downloads...)
 	trimState(&next)
 	return a.persistCandidateLocked(next)
@@ -758,7 +751,7 @@ func (a *App) scanWithSummary(ctx context.Context, automatic bool, scanIDs ...st
 	}
 	batch := &statePersistBatch{}
 	a.mu.RLock()
-	originalState := CloneJSON(a.state)
+	originalState := cloneState(a.state)
 	settings := cloneSettings(a.state.Settings)
 	a.mu.RUnlock()
 	batch.original = &originalState
@@ -1047,25 +1040,37 @@ func (a *App) scheduler(ctx context.Context) {
 	}
 }
 
-func (a *App) registerFileRefLocked(result model.SearchResult) int64 {
+func (a *App) registerSearchResults(results []model.SearchResult) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	next := cloneState(a.state)
+	for index := range results {
+		results[index].ScoreReasons = append([]string{}, results[index].ScoreReasons...)
+		results[index].MatchGradeReasons = append([]string{}, results[index].MatchGradeReasons...)
+		results[index].FileID = registerFileRefInState(&next, results[index])
+	}
+	return a.persistCandidateLocked(next)
+}
+
+func registerFileRefInState(state *model.State, result model.SearchResult) int64 {
 	providerName, providerType := result.ProviderName, result.ProviderType
 	if providerName == "" {
-		providerName, providerType = providerIdentityFromSettings(a.state.Providers, result.Provider)
+		providerName, providerType = providerIdentityFromSettings(state.Providers, result.Provider)
 	}
 	key := result.Provider + "\x00" + result.ProviderFileID + "\x00" + result.FileName
-	for index, ref := range a.state.FileRefs {
+	for index, ref := range state.FileRefs {
 		if ref.Provider+"\x00"+ref.ProviderFileID+"\x00"+ref.Name == key {
 			if providerName != "" {
-				a.state.FileRefs[index].ProviderNameSnapshot = providerName
-				a.state.FileRefs[index].ProviderType = providerType
+				state.FileRefs[index].ProviderNameSnapshot = providerName
+				state.FileRefs[index].ProviderType = providerType
 			}
-			a.state.FileRefs[index].Score = result.Score
-			a.state.FileRefs[index].ScoreReasons = append([]string{}, result.ScoreReasons...)
-			a.state.FileRefs[index].MatchGrade = result.MatchGrade
-			a.state.FileRefs[index].MatchGradeReasons = append([]string{}, result.MatchGradeReasons...)
-			a.state.FileRefs[index].ReleaseFitLevel = result.ReleaseFitLevel
-			a.state.FileRefs[index].IdentityFit = result.IdentityFit
-			a.state.FileRefs[index].ReleaseFit = result.ReleaseFit
+			state.FileRefs[index].Score = result.Score
+			state.FileRefs[index].ScoreReasons = append([]string{}, result.ScoreReasons...)
+			state.FileRefs[index].MatchGrade = result.MatchGrade
+			state.FileRefs[index].MatchGradeReasons = append([]string{}, result.MatchGradeReasons...)
+			state.FileRefs[index].ReleaseFitLevel = result.ReleaseFitLevel
+			state.FileRefs[index].IdentityFit = result.IdentityFit
+			state.FileRefs[index].ReleaseFit = result.ReleaseFit
 			return ref.ID
 		}
 	}
@@ -1074,7 +1079,7 @@ func (a *App) registerFileRefLocked(result model.SearchResult) int64 {
 	id := int64(hash.Sum32()%900000 + 100000)
 	for attempts := 0; attempts < 900000; attempts++ {
 		collision := false
-		for _, ref := range a.state.FileRefs {
+		for _, ref := range state.FileRefs {
 			if ref.ID == id {
 				collision = true
 				break
@@ -1088,7 +1093,7 @@ func (a *App) registerFileRefLocked(result model.SearchResult) int64 {
 			id = 100000
 		}
 	}
-	a.state.FileRefs = append([]model.FileRef{{
+	state.FileRefs = append([]model.FileRef{{
 		ID: id, Provider: result.Provider, ProviderNameSnapshot: providerName,
 		ProviderType: providerType, ProviderFileID: result.ProviderFileID,
 		Name: result.FileName, Format: result.Format, Language: result.Language,
@@ -1096,8 +1101,8 @@ func (a *App) registerFileRefLocked(result model.SearchResult) int64 {
 		Score: result.Score, ScoreReasons: append([]string{}, result.ScoreReasons...),
 		MatchGrade: result.MatchGrade, MatchGradeReasons: append([]string{}, result.MatchGradeReasons...),
 		ReleaseFitLevel: result.ReleaseFitLevel, IdentityFit: result.IdentityFit, ReleaseFit: result.ReleaseFit, CreatedAt: time.Now(),
-	}}, a.state.FileRefs...)
-	trimState(&a.state)
+	}}, state.FileRefs...)
+	trimState(state)
 	return id
 }
 
@@ -1284,7 +1289,7 @@ func (a *App) setLastDownloadPath(fileID int64, path, videoPath string) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	next := CloneJSON(a.state)
+	next := cloneState(a.state)
 	found := false
 	for index := range next.Downloads {
 		if next.Downloads[index].FileID == fileID {
@@ -1903,4 +1908,10 @@ func CloneJSON[T any](value T) T {
 	var output T
 	_ = json.Unmarshal(payload, &output)
 	return output
+}
+
+// cloneState preserves initialized public collections and internal maps that
+// JSON omitempty would otherwise turn into nil when cloning an empty state.
+func cloneState(state model.State) model.State {
+	return migrateState(CloneJSON(state))
 }
