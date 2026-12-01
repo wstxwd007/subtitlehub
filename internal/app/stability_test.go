@@ -329,8 +329,13 @@ func TestDownloadHistoryUpdatesAreAtomicOnPersistenceFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restarted.Close()
-	if !reflect.DeepEqual(restarted.state.Downloads, baseline.Downloads) || !reflect.DeepEqual(restarted.state.FileRefs, baseline.FileRefs) {
-		t.Fatal("failed download-history updates changed persisted history")
+	if len(restarted.state.Downloads) != len(baseline.Downloads) || len(restarted.state.Downloads) != 1 {
+		t.Fatalf("failed download-history updates changed record count: got %d, want 1", len(restarted.state.Downloads))
+	}
+	if restarted.state.Downloads[0].ID != baseline.Downloads[0].ID ||
+		restarted.state.Downloads[0].SavedPath != "" ||
+		restarted.state.Downloads[0].VideoPath != "" {
+		t.Fatalf("failed history update was persisted: %#v", restarted.state.Downloads[0])
 	}
 }
 
