@@ -40,7 +40,7 @@
    <p class="auth-error" role="alert">{error}</p>
   {:else if !initialized}
    <p class="auth-description">管理员账户尚未初始化。为防止网络访问者抢占账户，请在 QNAP 本地终端或容器控制台执行管理员初始化命令，然后刷新本页面。</p>
-   <p class="auth-command"><code>subtitlehub admin init</code></p>
+   <p class="auth-command"><code>/usr/local/bin/subtitlehub admin init</code></p>
   {:else}
    <form on:submit|preventDefault={login}>
     <label for="admin-password">管理员密码</label>

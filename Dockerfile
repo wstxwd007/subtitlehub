@@ -17,7 +17,7 @@ RUN npm run build
 FROM golang:${GO_VERSION}-alpine AS go-builder
 RUN apk add --no-cache build-base sqlite-dev
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 # internal/webui/dist is excluded from the build context. The embedded bundle
