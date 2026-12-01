@@ -631,6 +631,7 @@
   }
 
   function handleAuthenticated() {
+    overviewPollingStopped = false;
     authenticated = true;
     authInitialized = true;
     authError = '';
@@ -641,6 +642,7 @@
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     } finally {
+      overviewPollingStopped = true;
       authenticated = false;
       overview = null;
       overviewError = '';

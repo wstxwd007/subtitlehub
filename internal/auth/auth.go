@@ -57,6 +57,8 @@ func Open(path string)(*Manager,error){
  data,err:=os.ReadFile(path)
  if errors.Is(err,os.ErrNotExist){return m,nil}
  if err!=nil{return nil,fmt.Errorf("read administrator state: %w",err)}
+ info,err:=os.Stat(path);if err!=nil{return nil,fmt.Errorf("inspect administrator state permissions: %w",err)}
+ if info.Mode().Perm()&0077!=0{return nil,errors.New("administrator state permissions are too broad; require mode 0600")}
  var record passwordRecord
  if err:=json.Unmarshal(data,&record);err!=nil{return nil,fmt.Errorf("decode administrator state: %w",err)}
  salt,se:=hex.DecodeString(record.Salt); hash,he:=hex.DecodeString(record.Hash)
