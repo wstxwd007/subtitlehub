@@ -579,7 +579,7 @@ func (a *App) SaveToDownloads(ctx context.Context, fileID int64) (string, error)
 	a.downloadsMu.Lock()
 	defer a.downloadsMu.Unlock()
 	path := uniquePath(filepath.Join(a.dataDir, "downloads"), file.Name)
-	if err := atomicWrite(path, file.Content, 0o644); err != nil {
+	if err := atomicWriteExclusive(path, file.Content, 0o644); err != nil {
 		return "", err
 	}
 	if err := a.setLastDownloadPath(fileID, path, ""); err != nil {
@@ -1839,6 +1839,37 @@ func atomicWrite(path string, content []byte, mode fs.FileMode) error {
 		return err
 	}
 	return os.Rename(temporaryPath, path)
+}
+
+func atomicWriteExclusive(path string, content []byte, mode fs.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(dir, ".subtitlehub-exclusive-*")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if _, err := temporary.Write(content); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Chmod(mode); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	// A hard link publishes the already-complete inode atomically and fails
+	// with EEXIST instead of replacing a file created by another process.
+	return os.Link(temporaryPath, path)
 }
 
 func uniquePath(directory, name string) string {
