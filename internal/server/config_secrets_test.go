@@ -34,10 +34,9 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 	config.Providers.Custom = []model.CustomProviderSettings{{
 		ID: "custom-canary", Name: "Custom Canary", Type: "opensubtitles",
 		Enabled: true, BaseURL: "https://custom-url-user:custom-url-pass@provider.example/api?client_secret=custom-url-secret-canary",
-		Username: "custom-account-name",
 		MirrorURLs: []string{"https://custom-mirror.example.test?x-api-key=custom-mirror-key-canary"},
 		Cookie: "custom-cookie-canary", Token: "custom-token-canary",
-		APIKey: "custom-api-canary", Username: "custom-user",
+		APIKey: "custom-api-canary", Username: "custom-account-name",
 		Password: "custom-password-canary",
 	}}
 	if err := application.UpdateConfiguration(config); err != nil {
