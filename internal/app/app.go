@@ -59,6 +59,7 @@ type App struct {
 	mediaRefreshFullPending atomic.Bool
 	closing                 atomic.Bool
 	stateSaveCount          atomic.Uint64
+	configRevision          atomic.Uint64
 	wg              sync.WaitGroup
 	logger          *slog.Logger
 	mediaIndex      mediaIndexSnapshot
@@ -131,6 +132,7 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 		processor: subtitle.Processor{CacheDirectory: filepath.Join(dataDir, "cache"), Formats: state.Settings.PreferredFormats},
 		startedAt: time.Now(), logger: logger,
 	}
+	application.configRevision.Store(1)
 	application.loadMediaIndex()
 	if err := application.persistLocked(); err != nil {
 		manager.Close()
@@ -207,13 +209,90 @@ func (a *App) VersionedOverview(version string) Overview {
 	}
 }
 
+var ErrConfigurationConflict = errors.New("配置已被其他请求修改，请重新加载后再试")
+
 func (a *App) Configuration() Config {
+	config, _ := a.ConfigurationSnapshot()
+	return config
+}
+
+func (a *App) ConfigurationSnapshot() (Config, uint64) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return Config{Settings: cloneSettings(a.state.Settings), Providers: cloneProviderSettings(a.state.Providers)}
+	return Config{Settings: cloneSettings(a.state.Settings), Providers: cloneProviderSettings(a.state.Providers)}, a.configRevision.Load()
 }
 
 func (a *App) UpdateConfiguration(config Config) error {
+	return a.updateConfiguration(config, nil, nil)
+}
+
+func (a *App) UpdateProviderCredential(providerID, field, action, value string) error {
+	if action != "replace" && action != "clear" {
+		return errors.New("凭据操作无效")
+	}
+	if action == "replace" {
+		if strings.TrimSpace(value) == "" || isMaskedCredential(value) || len(value) > 16*1024 || strings.ContainsAny(value, "\r\n\x00") {
+			return errors.New("凭据内容无效")
+		}
+	} else if value != "" {
+		return errors.New("清除凭据时不得提交内容")
+	}
+	config, revision := a.ConfigurationSnapshot()
+	clear := make(map[string]struct{})
+	key := providerID + "." + field
+	if action == "clear" {
+		clear[key] = struct{}{}
+	}
+	set := func(target *string) { *target = value }
+	switch providerID {
+	case "subhd":
+		if field != "cookie" { return errors.New("Provider 凭据字段无效") }
+		if providerIDListed(config.Providers.Removed, providerID) { return errors.New("字幕源已移除") }
+		set(&config.Providers.SubHD.Cookie)
+	case "assrt":
+		if field != "token" { return errors.New("Provider 凭据字段无效") }
+		if providerIDListed(config.Providers.Removed, providerID) { return errors.New("字幕源已移除") }
+		set(&config.Providers.ASSRT.Token)
+	case "opensubtitles":
+		if field != "api_key" && field != "password" { return errors.New("Provider 凭据字段无效") }
+		if providerIDListed(config.Providers.Removed, providerID) { return errors.New("字幕源已移除") }
+		if field == "api_key" { set(&config.Providers.OpenSubtitles.APIKey) } else { set(&config.Providers.OpenSubtitles.Password) }
+	default:
+		found := false
+		for index := range config.Providers.Custom {
+			provider := &config.Providers.Custom[index]
+			if provider.ID != providerID { continue }
+			found = true
+			switch provider.Type {
+			case "subhd":
+				if field != "cookie" { return errors.New("Provider 凭据字段无效") }
+				set(&provider.Cookie)
+			case "assrt":
+				if field != "token" { return errors.New("Provider 凭据字段无效") }
+				set(&provider.Token)
+			case "opensubtitles":
+				if field != "api_key" && field != "password" { return errors.New("Provider 凭据字段无效") }
+				if field == "api_key" { set(&provider.APIKey) } else { set(&provider.Password) }
+			default:
+				return errors.New("Provider 协议类型无效")
+			}
+			break
+		}
+		if !found { return errors.New("字幕源不存在") }
+	}
+	return a.updateConfiguration(config, &revision, clear)
+}
+
+func isMaskedCredential(value string) bool {
+ normalized:=strings.ToLower(strings.TrimSpace(value))
+ if normalized=="[redacted]"||normalized=="redacted"||normalized=="(redacted)" { return true }
+ runes:=[]rune(normalized)
+ if len(runes)<4 { return false }
+ for _,r:=range runes { if r!='*'&&r!='•'&&r!='●'&&r!='·' { return false } }
+ return true
+}
+
+func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clearSecrets map[string]struct{}) error {
 	if err := validateConfiguredMediaRoots(config.Settings.MediaRoots); err != nil {
 		return err
 	}
@@ -226,6 +305,12 @@ func (a *App) UpdateConfiguration(config Config) error {
 		return errors.New("服务正在关闭")
 	}
 	a.mu.Lock()
+	if expectedRevision != nil && a.configRevision.Load() != *expectedRevision {
+		a.mu.Unlock()
+		a.lifecycleMu.Unlock()
+		return ErrConfigurationConflict
+	}
+	isCleared := func(key string) bool { _, ok := clearSecrets[key]; return ok }
 	current := a.state
 	previousMediaFingerprint := mediaSettingsFingerprintFor(current.Settings)
 	previousScanFingerprint := scanAttemptFingerprint(current.Settings, current.Providers)
@@ -239,16 +324,16 @@ func (a *App) UpdateConfiguration(config Config) error {
 	// Empty secret fields mean "leave unchanged" for existing providers. This
 	// lets the API omit credentials from responses without erasing them when
 	// the user saves unrelated settings or temporarily disables a provider.
-	if providerSettings.OpenSubtitles.APIKey == "" && !openSubtitlesRemoved {
+	if providerSettings.OpenSubtitles.APIKey == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.api_key") {
 		providerSettings.OpenSubtitles.APIKey = current.Providers.OpenSubtitles.APIKey
 	}
-	if providerSettings.OpenSubtitles.Password == "" && !openSubtitlesRemoved {
+	if providerSettings.OpenSubtitles.Password == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.password") {
 		providerSettings.OpenSubtitles.Password = current.Providers.OpenSubtitles.Password
 	}
-	if providerSettings.ASSRT.Token == "" && !assrtRemoved {
+	if providerSettings.ASSRT.Token == "" && !assrtRemoved && !isCleared("assrt.token") {
 		providerSettings.ASSRT.Token = current.Providers.ASSRT.Token
 	}
-	if providerSettings.SubHD.Cookie == "" && !subhdRemoved {
+	if providerSettings.SubHD.Cookie == "" && !subhdRemoved && !isCleared("subhd.cookie") {
 		providerSettings.SubHD.Cookie = current.Providers.SubHD.Cookie
 	}
 	currentCustom := make(map[string]model.CustomProviderSettings, len(current.Providers.Custom))
@@ -260,16 +345,16 @@ func (a *App) UpdateConfiguration(config Config) error {
 		if !exists {
 			continue
 		}
-		if providerSettings.Custom[index].Cookie == "" {
+		if providerSettings.Custom[index].Cookie == "" && !isCleared(providerSettings.Custom[index].ID+".cookie") {
 			providerSettings.Custom[index].Cookie = previous.Cookie
 		}
-		if providerSettings.Custom[index].Token == "" {
+		if providerSettings.Custom[index].Token == "" && !isCleared(providerSettings.Custom[index].ID+".token") {
 			providerSettings.Custom[index].Token = previous.Token
 		}
-		if providerSettings.Custom[index].APIKey == "" {
+		if providerSettings.Custom[index].APIKey == "" && !isCleared(providerSettings.Custom[index].ID+".api_key") {
 			providerSettings.Custom[index].APIKey = previous.APIKey
 		}
-		if providerSettings.Custom[index].Password == "" {
+		if providerSettings.Custom[index].Password == "" && !isCleared(providerSettings.Custom[index].ID+".password") {
 			providerSettings.Custom[index].Password = previous.Password
 		}
 	}
@@ -301,6 +386,7 @@ func (a *App) UpdateConfiguration(config Config) error {
 	oldManager := a.providers
 	a.state = candidate
 	a.stateSaveCount.Add(1)
+	a.configRevision.Add(1)
 	a.providers = manager
 	a.processor.Formats = settings.PreferredFormats
 	a.mu.Unlock()

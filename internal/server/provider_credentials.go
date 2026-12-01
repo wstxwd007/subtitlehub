@@ -1,0 +1,59 @@
+package server
+
+import (
+ "errors"
+ "net/http"
+ "strings"
+
+ "github.com/wstxwd007/subtitlehub/internal/app"
+ "github.com/wstxwd007/subtitlehub/internal/model"
+)
+
+type providerCredentialStatus struct {
+ ID string `json:"id"`
+ Type string `json:"type"`
+ Configured map[string]bool `json:"configured"`
+}
+
+func credentialStatus(settings model.ProviderSettings) []providerCredentialStatus {
+ result:=[]providerCredentialStatus{
+  {ID:"subhd",Type:"subhd",Configured:map[string]bool{"cookie":strings.TrimSpace(settings.SubHD.Cookie)!=""}},
+  {ID:"assrt",Type:"assrt",Configured:map[string]bool{"token":strings.TrimSpace(settings.ASSRT.Token)!=""}},
+  {ID:"opensubtitles",Type:"opensubtitles",Configured:map[string]bool{"api_key":strings.TrimSpace(settings.OpenSubtitles.APIKey)!="","password":strings.TrimSpace(settings.OpenSubtitles.Password)!=""}},
+ }
+ for _,provider:=range settings.Custom {
+  fields:=make(map[string]bool)
+  switch provider.Type {
+  case "subhd": fields["cookie"]=strings.TrimSpace(provider.Cookie)!=""
+  case "assrt": fields["token"]=strings.TrimSpace(provider.Token)!=""
+  case "opensubtitles":
+   fields["api_key"]=strings.TrimSpace(provider.APIKey)!=""
+   fields["password"]=strings.TrimSpace(provider.Password)!=""
+  }
+  result=append(result,providerCredentialStatus{ID:provider.ID,Type:provider.Type,Configured:fields})
+ }
+ return result
+}
+
+func (s *Server) providerCredentialStatuses(w http.ResponseWriter,r *http.Request) {
+ config:=s.app.Configuration()
+ writeAPI(w,http.StatusOK,map[string]any{"providers":credentialStatus(config.Providers)})
+}
+
+func (s *Server) updateProviderCredential(w http.ResponseWriter,r *http.Request) {
+ providerID:=strings.TrimSpace(r.PathValue("id"))
+ var request struct {
+  Field string `json:"field"`
+  Action string `json:"action"`
+  Value string `json:"value"`
+ }
+ if err:=decodeJSON(r,&request);err!=nil {
+  writeAPIError(w,http.StatusBadRequest,errors.New("invalid credential request"));return
+ }
+ if err:=s.app.UpdateProviderCredential(providerID,request.Field,request.Action,request.Value);err!=nil {
+  if errors.Is(err,app.ErrConfigurationConflict) {writeAPIError(w,http.StatusConflict,errors.New("配置已变化，请重新加载后再试"));return}
+  writeAPIError(w,http.StatusBadRequest,errors.New("Provider 凭据更新失败"));return
+ }
+ config:=s.app.Configuration()
+ writeAPI(w,http.StatusOK,map[string]any{"providers":credentialStatus(config.Providers)})
+}

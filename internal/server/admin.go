@@ -34,17 +34,17 @@ type safeProviderSettings struct {
 type safeOpenSubtitlesSettings struct {
 	Enabled bool `json:"enabled"`
 	BaseURL string `json:"base_url"`
-	APIKey string `json:"api_key"`
+	APIKey string `json:"-"`
 	APIKeyConfigured bool `json:"api_key_configured"`
 	Username string `json:"username"`
-	Password string `json:"password"`
+	Password string `json:"-"`
 	PasswordConfigured bool `json:"password_configured"`
 }
 
 type safeASSRTSettings struct {
 	Enabled bool `json:"enabled"`
 	BaseURL string `json:"base_url"`
-	Token string `json:"token"`
+	Token string `json:"-"`
 	TokenConfigured bool `json:"token_configured"`
 }
 
@@ -52,7 +52,7 @@ type safeSubHDSettings struct {
 	Enabled bool `json:"enabled"`
 	BaseURL string `json:"base_url"`
 	MirrorURLs []string `json:"mirror_urls"`
-	Cookie string `json:"cookie"`
+	Cookie string `json:"-"`
 	CookieConfigured bool `json:"cookie_configured"`
 	RequestIntervalSeconds int `json:"request_interval_seconds"`
 	TimeoutSeconds int `json:"timeout_seconds"`
@@ -66,17 +66,17 @@ type safeCustomProviderSettings struct {
 	Enabled bool `json:"enabled"`
 	BaseURL string `json:"base_url"`
 	MirrorURLs []string `json:"mirror_urls"`
-	Cookie string `json:"cookie"`
+	Cookie string `json:"-"`
 	CookieConfigured bool `json:"cookie_configured"`
 	RequestIntervalSeconds int `json:"request_interval_seconds,omitempty"`
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 	CooldownSeconds int `json:"cooldown_seconds,omitempty"`
-	Token string `json:"token"`
+	Token string `json:"-"`
 	TokenConfigured bool `json:"token_configured"`
-	APIKey string `json:"api_key"`
+	APIKey string `json:"-"`
 	APIKeyConfigured bool `json:"api_key_configured"`
 	Username string `json:"username"`
-	Password string `json:"password"`
+	Password string `json:"-"`
 	PasswordConfigured bool `json:"password_configured"`
 }
 

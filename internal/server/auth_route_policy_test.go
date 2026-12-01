@@ -25,7 +25,7 @@ func TestRouteInventoryDefaultsToAdminSession(t *testing.T) {
   {"POST","/api/admin/media/browser-event"},{"POST","/api/admin/ui/render-error"},{"GET","/api/admin/subtitles"},
   {"POST","/api/admin/subtitles/delete"},{"POST","/api/admin/download"},{"POST","/api/admin/scan"},
   {"GET","/api/admin/tasks"},{"GET","/api/admin/downloads"},{"POST","/api/admin/providers/test"},
-  {"POST","/api/admin/providers/assrt/test"},
+  {"POST","/api/admin/providers/assrt/test"},{"GET","/api/admin/providers/credentials"},{"PUT","/api/admin/providers/assrt/credentials"},
  }
  for _,route:=range routes{
   request:=localRequest(route.method,route.path,nil)
