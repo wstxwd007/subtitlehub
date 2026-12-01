@@ -41,6 +41,7 @@
   } from './task-records';
   import SubtitleManager from './SubtitleManager.svelte';
   import RenderBoundary from './RenderBoundary.svelte';
+  import AuthGate from './AuthGate.svelte';
 
   type Section = 'overview' | 'search' | 'tasks' | 'settings';
   type Theme = 'system' | 'light' | 'dark';
@@ -444,6 +445,10 @@
   let config: Config | null = null;
   let tasks: Task[] = [];
   let downloads: DownloadRecord[] = [];
+  let authReady = false;
+  let authInitialized = false;
+  let authenticated = false;
+  let authError = '';
   let overviewLoading = true;
   let overviewError = '';
   let configLoading = false;
@@ -597,7 +602,7 @@
 	sidebarMediaQuery.addEventListener('change', updateCompactSidebar);
 	overviewPollingStopped = false;
 	mediaRefreshPollingStopped = false;
-	void refreshOverview().finally(() => scheduleOverviewPoll());
+	void initializeAuthentication();
 	return () => {
 		sidebarMediaQuery?.removeEventListener('change', updateCompactSidebar);
 		overviewPollingStopped = true;
@@ -607,6 +612,63 @@
 		if (recentlyUpdatedTimer) window.clearTimeout(recentlyUpdatedTimer);
 	};
   });
+
+
+  async function initializeAuthentication() {
+    try {
+      const response = await fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' });
+      const payload = await response.json();
+      if (!response.ok || payload.ok === false) throw new Error(payload.error || '无法读取认证状态');
+      authInitialized = Boolean(payload.data?.initialized);
+      authenticated = Boolean(payload.data?.authenticated);
+      authError = '';
+    } catch (error) {
+      authError = error instanceof Error ? error.message : '认证服务不可用';
+    } finally {
+      authReady = true;
+    }
+    if (authenticated) void refreshOverview().finally(() => scheduleOverviewPoll());
+  }
+
+  function handleAuthenticated() {
+    authenticated = true;
+    authInitialized = true;
+    authError = '';
+    void refreshOverview().finally(() => scheduleOverviewPoll());
+  }
+
+  async function logoutAdmin() {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } finally {
+      authenticated = false;
+      overview = null;
+      overviewError = '';
+      if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+    }
+  }
+
+  async function changeAdminPassword() {
+    const next = window.prompt('请输入新的管理员密码（至少 12 个字符）');
+    if (next === null) return;
+    if (Array.from(next).length < 12) {
+      window.alert('密码至少需要 12 个字符');
+      return;
+    }
+    try {
+      const response = await fetch('/api/auth/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ password: next })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload.ok === false) throw new Error(payload.error || '密码修改失败');
+      await logoutAdmin();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : '密码修改失败');
+    }
+  }
 
 	function scheduleOverviewPoll(delay = scanning ? 2000 : 15000) {
 		if (overviewPollingStopped) return;
@@ -1830,6 +1892,8 @@
         <button class="icon-button" aria-label={'切换主题，当前：' + themeLabel()} title={'主题：' + themeLabel()} on:click={toggleTheme}>
           {theme === 'dark' ? '☾' : theme === 'light' ? '☀' : '◐'}
         </button>
+        <button class="button secondary" on:click={changeAdminPassword}>修改密码</button>
+        <button class="button secondary" on:click={logoutAdmin}>退出登录</button>
         <button class="button secondary" aria-label={scanning ? '扫描中' : '立即扫描'} disabled={scanning} on:click={startScan}>
           <span class:spin={scanning}>↻</span>
           {scanning ? '扫描中' : '立即扫描'}
@@ -2836,4 +2900,7 @@
 		</div>
 	  </div>
 	{/if}
+{#if !authReady || !authenticated}
+  <AuthGate initialized={authInitialized} error={authError} onAuthenticated={handleAuthenticated} />
+{/if}
 </div>
