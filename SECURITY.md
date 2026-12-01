@@ -13,8 +13,9 @@ SubtitleHub is designed for self-hosted use on a trusted home/NAS network. The f
 - Subtitle upload, archive extraction, provider responses and command output have explicit size/count/time bounds.
 - Downloads are written through temporary files and atomic rename after validation.
 - Provider credentials are stored in the application SQLite state as part of the serialized JSON state. **The current implementation does not encrypt these credentials at the application layer.**
-- The current `GET /api/admin/config` response serializes Provider configuration, including configured API keys, tokens, cookies and passwords; the corresponding configuration update response can also include those values. Because the administration API has no built-in authentication, any network client able to reach it may be able to retrieve Provider credentials.
-- Some individual logging and error paths apply redaction, but complete, consistent redaction across all Provider errors, task diagnostics, API responses and logs has not been established. Do not assume credentials are universally redacted.
+- The administration config API omits direct Provider secret values and reports whether each credential is configured. Proxy and Provider endpoint URL userinfo, sensitive query values and fragments are redacted from the returned configuration; saving an unchanged redacted URL preserves its original stored value. This is response minimization, **not authentication or authorization**.
+- Provider credentials are still stored in SQLite state as plaintext JSON. The database, WAL files and backups remain sensitive even though the browser-facing config response no longer returns those direct values.
+- Some individual logging and error paths apply redaction, but complete, consistent redaction across all Provider errors, task diagnostics and logs has not been established. Do not assume credentials are universally redacted.
 - Provider failures, rate limits and cooldowns are isolated rather than bypassed.
 
 These controls reduce risk but do not constitute a formal security certification or guarantee that every deployment is safe. SQLite database files, WAL data and backups must be treated as sensitive because they may contain plaintext Provider credentials.
