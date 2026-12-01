@@ -700,11 +700,13 @@ func (a *App) writeMediaSubtitle(path, language, name string, content []byte, fo
 		return "", err
 	}
 	if !force {
-		if _, err := os.Lstat(target); err == nil {
-			return target, errors.New("目标字幕已存在；允许覆盖后可替换")
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		if err := atomicWriteExclusive(target, content, 0o644); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return target, errors.New("目标字幕已存在；允许覆盖后可替换")
+			}
 			return target, err
 		}
+		return target, nil
 	}
 	return target, atomicWrite(target, content, 0o644)
 }
