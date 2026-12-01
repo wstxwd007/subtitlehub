@@ -33,7 +33,7 @@ jobs:
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Resolve application version
         id: version
@@ -137,6 +137,7 @@ jobs:
           sbom: true
 
       - name: Verify published multi-arch manifest and version metadata
+        id: manifest
         if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
         env:
           EXPECTED_VERSION: ${{ steps.version.outputs.value }}
@@ -172,6 +173,8 @@ jobs:
             echo "Image config label mismatch: expected $EXPECTED_VERSION, got $config_version" >&2
             exit 1
           fi
+          echo "amd64_digest=$amd64_digest" >> "$GITHUB_OUTPUT"
+          echo "arm64_digest=$arm64_digest" >> "$GITHUB_OUTPUT"
           {
             echo "## Multi-platform manifest and version metadata verified"
             echo
@@ -180,53 +183,105 @@ jobs:
             echo "- Platforms: linux/amd64, linux/arm64"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Pull exact architecture images for vulnerability scanning
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        env:
+          AMD64_DIGEST: ${{ steps.manifest.outputs.amd64_digest }}
+          ARM64_DIGEST: ${{ steps.manifest.outputs.arm64_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="wstxwd007/subtitlehub"
+          docker pull --platform linux/amd64 "${image}@${AMD64_DIGEST}"
+          docker tag "${image}@${AMD64_DIGEST}" subtitlehub-scan:amd64
+          docker pull --platform linux/arm64 "${image}@${ARM64_DIGEST}"
+          docker tag "${image}@${ARM64_DIGEST}" subtitlehub-scan:arm64
+
+      - name: Scan linux/amd64 image for HIGH/CRITICAL vulnerabilities
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: subtitlehub-scan:amd64
+          scan-type: image
+          format: table
+          exit-code: '1'
+          ignore-unfixed: 'false'
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          cache: 'false'
+          timeout: 10m
+
+      - name: Scan linux/arm64 image for HIGH/CRITICAL vulnerabilities
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: subtitlehub-scan:arm64
+          scan-type: image
+          format: table
+          exit-code: '1'
+          ignore-unfixed: 'false'
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          cache: 'false'
+          timeout: 10m
+
       - name: Smoke-test published container
         if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
         shell: bash
         run: |
           set -euo pipefail
           image="wstxwd007/subtitlehub:sha-${GITHUB_SHA::7}"
-          data_volume="subtitlehub-smoke-data-${GITHUB_RUN_ID}"
-          container="subtitlehub-smoke-${GITHUB_RUN_ID}"
+          data_volume=""
+          container=""
           cleanup() {
-            docker rm -f "$container" >/dev/null 2>&1 || true
-            docker volume rm -f "$data_volume" >/dev/null 2>&1 || true
+            if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null 2>&1 || true; fi
+            if [[ -n "$data_volume" ]]; then docker volume rm -f "$data_volume" >/dev/null 2>&1 || true; fi
           }
           trap cleanup EXIT
-          docker volume create "$data_volume" >/dev/null
 
-          docker pull "$image"
-          docker run --detach --name "$container" \
-            --publish 127.0.0.1:19036:80 \
-            --env PUID=1000 --env PGID=1000 \
-            --volume "$data_volume:/data" \
-            "$image"
+          for platform in linux/amd64 linux/arm64; do
+            arch="${platform#linux/}"
+            data_volume="subtitlehub-smoke-data-${GITHUB_RUN_ID}-${arch}"
+            container="subtitlehub-smoke-${GITHUB_RUN_ID}-${arch}"
+            docker volume create "$data_volume" >/dev/null
+            docker pull --platform "$platform" "$image"
+            docker run --detach --platform "$platform" --name "$container" \
+              --publish 127.0.0.1:19036:80 \
+              --env PUID=1000 --env PGID=1000 \
+              --volume "$data_volume:/data" \
+              "$image"
 
-          ready=false
-          for attempt in $(seq 1 45); do
-            if curl --fail --silent http://127.0.0.1:19036/healthz >/tmp/subtitlehub-health.json; then
-              ready=true
-              break
-            fi
-            if [[ "$(docker inspect -f '{{.State.Running}}' "$container")" != "true" ]]; then
+            ready=false
+            for attempt in $(seq 1 45); do
+              if curl --fail --silent http://127.0.0.1:19036/healthz >/tmp/subtitlehub-health.json; then
+                ready=true
+                break
+              fi
+              if [[ "$(docker inspect -f '{{.State.Running}}' "$container")" != "true" ]]; then
+                docker logs "$container"
+                exit 1
+              fi
+              sleep 2
+            done
+            if [[ "$ready" != "true" ]]; then
               docker logs "$container"
+              echo "$platform container did not become healthy within 90 seconds" >&2
               exit 1
             fi
-            sleep 2
+            grep -q '"status":"ok"' /tmp/subtitlehub-health.json
+            curl --fail --silent http://127.0.0.1:19036/ | grep -qi '<html'
+            docker rm -f "$container" >/dev/null
+            docker volume rm -f "$data_volume" >/dev/null
+            container=""
+            data_volume=""
+            echo "Published $platform image passed fresh-volume health and Web UI smoke tests."
           done
-          if [[ "$ready" != "true" ]]; then
-            docker logs "$container"
-            echo "Container did not become healthy within 90 seconds" >&2
-            exit 1
-          fi
-          grep -q '"status":"ok"' /tmp/subtitlehub-health.json
-          curl --fail --silent http://127.0.0.1:19036/ | grep -qi '<html'
           {
-            echo "## Published image smoke test passed"
+            echo "## Published image smoke tests passed"
             echo
-            echo "- Container started with a fresh /data volume"
-            echo "- /healthz returned status=ok"
-            echo "- Web UI returned HTML"
+            echo "- linux/amd64 and linux/arm64 each started with a fresh /data volume"
+            echo "- /healthz returned status=ok on both architectures"
+            echo "- Web UI returned HTML on both architectures"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Explain skipped push
