@@ -101,7 +101,7 @@ func(m *Manager)Validate(token string)bool{
 func(m *Manager)Logout(token string){if len(token)!=64{return};m.mu.Lock();defer m.mu.Unlock();delete(m.sessions,tokenDigest(token))}
 func(m *Manager)ChangePassword(token,password string)error{
  if len(token)!=64{return ErrInvalidSession}
- m.mu.Lock();m.cleanupLocked(m.now());current,ok:=m.sessions[tokenDigest(token)];m.mu.Unlock()
+ m.mu.Lock();m.cleanupLocked(m.now());_,ok:=m.sessions[tokenDigest(token)];m.mu.Unlock()
  if !ok{return ErrInvalidSession};if err:=validatePassword(password);err!=nil{return err}
  record,err:=m.makePasswordRecord(password);if err!=nil{return err}
  m.mu.Lock();defer m.mu.Unlock();current,ok=m.sessions[tokenDigest(token)]
