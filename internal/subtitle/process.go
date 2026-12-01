@@ -237,6 +237,9 @@ func (p Processor) selectExternalCandidate(ctx context.Context, outputDirectory 
 		if statErr != nil {
 			return statErr
 		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
 		total += info.Size()
 		if total > maxArchiveUncompressedBytes {
 			return fmt.Errorf("archive expands beyond %d-byte limit", maxArchiveUncompressedBytes)
