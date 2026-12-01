@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Validate GitHub Actions workflow YAML
         run: |
@@ -24,14 +24,14 @@ jobs:
         run: bash scripts/test-docker-tag-policy.sh
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.26.x'
           cache-dependency-path: go.mod
@@ -40,6 +40,28 @@ jobs:
         working-directory: web
         run: |
           npm ci
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json" || true
+          node <<'NODE'
+          const fs = require("node:fs");
+          const audit = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/npm-audit.json", "utf8"));
+          const counts = audit.metadata?.vulnerabilities ?? {};
+          const entries = Object.entries(audit.vulnerabilities ?? {});
+          const rows = entries.map(([name, item]) => {
+            const advisories = (item.via ?? [])
+              .filter((entry) => typeof entry === "object")
+              .map((entry) => ({ title: entry.title, url: entry.url, range: entry.range }));
+            return { name, severity: item.severity, direct: item.isDirect, range: item.range, fixAvailable: item.fixAvailable, advisories };
+          });
+          console.log(JSON.stringify({ counts, packages: rows }, null, 2));
+          const summary = [
+            "### npm dependency audit (informational until current advisories are triaged)",
+            "",
+            `- Critical: ${counts.critical ?? 0}; high: ${counts.high ?? 0}; moderate: ${counts.moderate ?? 0}; low: ${counts.low ?? 0}`,
+            "",
+            ...rows.map((row) => `- **${row.name}** (${row.severity}, ${row.direct ? "direct" : "transitive"}, range ${row.range}) — ${row.advisories.map((a) => a.title + (a.url ? " " + a.url : "")).join("; ") || "advisory details unavailable"}; fix: ${JSON.stringify(row.fixAvailable)}`)
+          ].join("\n");
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+          NODE
           npm run check
           npm test
           npm run build
