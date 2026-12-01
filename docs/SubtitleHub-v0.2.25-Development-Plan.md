@@ -60,6 +60,46 @@
 
 开发前生成并纳入 PR 的路由清单，逐项记录 HTTP method、path、handler、是否读取敏感状态、是否产生副作用、权限策略和测试用例。盘点来源必须是当前 `internal/server` 的全部注册点，而不是只搜索 `/api/admin/`。
 
+#### 当前 main 路由盘点（基线 `9e48cef41d752a157bbf618ffd138d47c980421f`）
+
+以下清单直接按 `internal/server/server.go: New` 的 ServeMux 注册点整理。当前版本**没有任何内建认证或授权中间件**；表中“目标策略”是 v0.2.25 设计目标，不代表现状已受保护。
+
+| Method | Path | Handler / 作用 | 敏感性与副作用 | v0.2.25 目标策略 |
+| --- | --- | --- | --- | --- |
+| GET | `/healthz` | `health` | 公开探活；当前还返回 version、web bundle、时间 | 公开最小存活状态；删除不必要元数据 |
+| GET | `/api/admin/overview` | `adminOverview` | Provider 状态、任务摘要和服务信息 | 管理员 session |
+| GET | `/api/admin/config` | `adminConfig` | 配置、媒体根目录、Provider 配置状态 | 管理员 session |
+| PUT | `/api/admin/config` | `adminUpdateConfig` | 修改设置与 Provider 凭据 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/search` | `adminSearch` | 使用 Provider 配置访问上游 | 管理员 session + CSRF/Origin |
+| GET | `/api/admin/media` | `adminMedia` | 返回本地媒体路径和元数据 | 管理员 session |
+| POST | `/api/admin/media/refresh` | `adminMediaRefresh` | 启动/排队媒体索引刷新 | 管理员 session + CSRF/Origin |
+| GET | `/api/admin/media/refresh` | `adminMediaRefreshStatus` | 返回扫描进度与错误状态 | 管理员 session |
+| GET | `/api/admin/media/image` | `adminMediaImage` | 读取配置媒体根目录中的图片 | 管理员 session |
+| GET | `/api/admin/directories` | `adminDirectories` | 浏览允许范围内的目录结构 | 管理员 session |
+| POST | `/api/admin/media/download` | `adminMediaDownload` | 下载并写入字幕文件 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/media/bluray/select-playlist` | `adminBluraySelectPlaylist` | 修改 BDMV 选择状态 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/media/save` | `adminMediaSave` | 保存字幕到媒体目录 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/media/upload` | `adminMediaUpload` | 上传、解析并写入字幕文件 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/media/ignore` | `adminMediaIgnore` | 修改媒体忽略状态 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/media/browser-event` | `adminMediaBrowserEvent` | 写入受限浏览诊断事件 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/ui/render-error` | `adminUIRenderError` | 写入前端错误诊断 | 管理员 session + CSRF/Origin |
+| GET | `/api/admin/subtitles` | `adminSubtitles` | 返回媒体字幕清单和路径 | 管理员 session |
+| POST | `/api/admin/subtitles/delete` | `adminSubtitleDelete` | 删除媒体字幕文件 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/download` | `adminDownload` | 启动下载任务 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/scan` | `adminScan` | 启动扫描任务 | 管理员 session + CSRF/Origin |
+| GET | `/api/admin/tasks` | `adminTasks` | 返回任务历史和诊断信息 | 管理员 session |
+| GET | `/api/admin/downloads` | `adminDownloads` | 返回下载历史与本地保存路径 | 管理员 session |
+| POST | `/api/admin/providers/test` | `adminProviderTest` | 访问配置的 Provider 上游 | 管理员 session + CSRF/Origin |
+| POST | `/api/admin/providers/{id}/test` | `adminProviderTestOne` | 访问指定 Provider 上游 | 管理员 session + CSRF/Origin |
+| 任意（当前） | `/` | `static` SPA 静态资源兜底 | 不读取业务状态；当前 pattern 未限定 method，handler 也未限制非 GET/HEAD 请求 | 公开 GET/HEAD；其他 method 返回 405 |
+
+**必须在 PR-A/PR-B 覆盖的当前缺口：**
+
+- 所有 `/api/admin/*` 当前均可匿名访问；不能只保护 `/api/admin/` 前缀中的部分路由。
+- `/healthz` 当前返回版本、bundle ID 和时间；上线认证后应收敛为最小探活字段，避免将服务元数据作为匿名接口长期暴露。
+- SPA `/` catch-all 当前没有 method 限制；独立的小型安全修复可先限制 GET/HEAD，避免 POST/PUT 等请求被静态 HTML 响应吞掉。
+- Go 1.22+ ServeMux 的 method-aware pattern 负责上述显式 API method 匹配；新增 route 必须进入这份清单，自动测试应从注册表枚举，未声明 policy 的 route 默认 deny。
+
 | 路由类别 | 访问策略 |
 | --- | --- |
 | 最小健康检查（例如现有 healthz 路由） | 公开；只返回存活/就绪，不暴露配置、路径、Provider 状态或内部错误 |
