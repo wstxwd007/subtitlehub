@@ -187,6 +187,8 @@
     };
   };
 
+  type ProviderCredentialStatus = { id: string; type: string; configured: Record<string, boolean> };
+
   type CustomProvider = {
 	id: string;
 	name: string;
@@ -454,6 +456,9 @@
   let overviewError = '';
   let configLoading = false;
   let configError = '';
+  let providerCredentialStatuses: ProviderCredentialStatus[] = [];
+  let credentialDrafts: Record<string, string> = {};
+  let credentialSaving = '';
   let tasksLoading = false;
   let tasksLoaded = false;
   let tasksError = '';
@@ -759,9 +764,11 @@
       },
       providers: {
         ...value.providers,
-        subhd: { ...value.providers.subhd, mirror_urls: normalizeArray<string>(value.providers.subhd.mirror_urls) },
+        subhd: { ...value.providers.subhd, cookie: '', mirror_urls: normalizeArray<string>(value.providers.subhd.mirror_urls) },
+        assrt: { ...value.providers.assrt, token: '' },
+        opensubtitles: { ...value.providers.opensubtitles, api_key: '', password: '' },
         custom: normalizeArray<CustomProvider>(value.providers.custom).map((provider) => ({
-          ...provider, mirror_urls: normalizeArray<string>(provider.mirror_urls)
+          ...provider, cookie: '', token: '', api_key: '', password: '', mirror_urls: normalizeArray<string>(provider.mirror_urls)
         })),
         removed_providers: normalizeArray<string>(value.providers.removed_providers),
         search_order: Array.isArray(value.providers.search_order)
@@ -774,12 +781,104 @@
     };
   }
 
+  function credentialDraftKey(providerID: string, field: string) {
+    return providerID + '.' + field;
+  }
+
+  function credentialDraftValue(providerID: string, field: string) {
+    return credentialDrafts[credentialDraftKey(providerID, field)] || '';
+  }
+
+  function setCredentialDraft(providerID: string, field: string, value: string) {
+    const key = credentialDraftKey(providerID, field);
+    credentialDrafts = { ...credentialDrafts, [key]: value };
+  }
+
+  function credentialIsConfigured(providerID: string, field: string) {
+    return Boolean(providerCredentialStatuses.find((item) => item.id === providerID)?.configured?.[field]);
+  }
+
+  function applyProviderCredentialStatuses(values: ProviderCredentialStatus[]) {
+    providerCredentialStatuses = normalizeArray<ProviderCredentialStatus>(values);
+    if (!config) return;
+    const configured = (id: string, field: string) => Boolean(providerCredentialStatuses.find((item) => item.id === id)?.configured?.[field]);
+    config = {
+      ...config,
+      providers: {
+        ...config.providers,
+        subhd: { ...config.providers.subhd, cookie_configured: configured('subhd', 'cookie') },
+        assrt: { ...config.providers.assrt, token_configured: configured('assrt', 'token') },
+        opensubtitles: {
+          ...config.providers.opensubtitles,
+          api_key_configured: configured('opensubtitles', 'api_key'),
+          password_configured: configured('opensubtitles', 'password')
+        },
+        custom: (config.providers.custom || []).map((provider) => ({
+          ...provider,
+          cookie_configured: configured(provider.id, 'cookie'),
+          token_configured: configured(provider.id, 'token'),
+          api_key_configured: configured(provider.id, 'api_key'),
+          password_configured: configured(provider.id, 'password')
+        }))
+      }
+    };
+  }
+
+  async function refreshProviderCredentialStatuses() {
+    const response = await api<{ providers: ProviderCredentialStatus[] }>('/api/admin/providers/credentials');
+    applyProviderCredentialStatuses(response?.providers || []);
+  }
+
+  async function saveProviderCredential(providerID: string, field: string) {
+    const key = credentialDraftKey(providerID, field);
+    const value = credentialDraftValue(providerID, field);
+    if (!value.trim()) {
+      notify('请输入新的凭据内容；清除请使用单独的清除操作', 'error');
+      return;
+    }
+    credentialSaving = key;
+    try {
+      const response = await api<{ providers: ProviderCredentialStatus[] }>('/api/admin/providers/' + encodeURIComponent(providerID) + '/credentials', {
+        method: 'PUT',
+        body: JSON.stringify({ field, action: 'replace', value })
+      });
+      applyProviderCredentialStatuses(response?.providers || []);
+      credentialDrafts = { ...credentialDrafts, [key]: '' };
+      notify('凭据已安全更新；页面不会回显敏感内容', 'success');
+    } catch (error) {
+      notify(messageOf(error), 'error');
+    } finally {
+      credentialSaving = '';
+    }
+  }
+
+  async function clearProviderCredential(providerID: string, field: string) {
+    const key = credentialDraftKey(providerID, field);
+    if (!credentialIsConfigured(providerID, field)) return;
+    if (!window.confirm('确定清除该 Provider 凭据吗？')) return;
+    credentialSaving = key;
+    try {
+      const response = await api<{ providers: ProviderCredentialStatus[] }>('/api/admin/providers/' + encodeURIComponent(providerID) + '/credentials', {
+        method: 'PUT',
+        body: JSON.stringify({ field, action: 'clear' })
+      });
+      applyProviderCredentialStatuses(response?.providers || []);
+      credentialDrafts = { ...credentialDrafts, [key]: '' };
+      notify('凭据已清除', 'success');
+    } catch (error) {
+      notify(messageOf(error), 'error');
+    } finally {
+      credentialSaving = '';
+    }
+  }
+
   async function loadConfig(force = false) {
     if (configLoading || (config && !force)) return;
     configLoading = true;
     configError = '';
     try {
 	  config = normalizeConfigCollections(await api<Config>('/api/admin/config'));
+      await refreshProviderCredentialStatuses();
       config.settings.minimum_match_grade = minimumGrade(config.settings.minimum_match_grade);
 	  config.providers.subhd.timeout_seconds = config.providers.subhd.timeout_seconds || 30;
 	  config.providers.custom = config.providers.custom.map((provider) => provider.type === 'subhd'
@@ -1235,10 +1334,21 @@
     config.settings.preferred_languages = splitValues(preferredLanguagesText);
     config.settings.preferred_formats = splitValues(preferredFormatsText);
     try {
+      const configPayload: Config = {
+        ...config,
+        providers: {
+          ...config.providers,
+          subhd: { ...config.providers.subhd, cookie: '' },
+          assrt: { ...config.providers.assrt, token: '' },
+          opensubtitles: { ...config.providers.opensubtitles, api_key: '', password: '' },
+          custom: (config.providers.custom || []).map((provider) => ({ ...provider, cookie: '', token: '', api_key: '', password: '' }))
+        }
+      };
       config = normalizeConfigCollections(await api<Config>('/api/admin/config', {
         method: 'PUT',
-        body: JSON.stringify(config)
+        body: JSON.stringify(configPayload)
       }));
+      await refreshProviderCredentialStatuses();
       mediaRootsText = config.settings.media_roots.join('\n');
       manualOnlyDirectoriesText = (config.settings.manual_only_directories || []).join('\n');
       preferredLanguagesText = config.settings.preferred_languages.join(', ');
