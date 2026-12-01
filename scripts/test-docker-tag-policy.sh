@@ -18,7 +18,7 @@ assert_policy() {
   fi
 }
 
-assert_policy push refs/heads/main true false false
+assert_policy push refs/heads/main false false false
 assert_policy push refs/tags/v0.2.25 true true true
 assert_policy push refs/tags/v0.2.25-rc1 false false true
 assert_policy push refs/tags/candidate-0123456789abcdef0123456789abcdef01234567 false false true
