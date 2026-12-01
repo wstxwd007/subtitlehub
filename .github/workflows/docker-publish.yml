@@ -298,7 +298,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="wstxwd007/subtitlehub:${{ steps.version.outputs.sha_tag }}
+          image="wstxwd007/subtitlehub:${{ steps.version.outputs.sha_tag }}"
           data_volume=""
           container=""
           cleanup() {
