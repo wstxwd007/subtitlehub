@@ -339,3 +339,86 @@ func TestDownloadHistoryUpdatesAreAtomicOnPersistenceFailure(t *testing.T) {
 	}
 }
 
+func TestAtomicWriteExclusiveNeverReplacesExistingTargets(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "subtitle.srt")
+	const original = "existing subtitle"
+	if err := os.WriteFile(target, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicWriteExclusive(target, []byte("replacement"), 0o600); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected existing-target error, got %v", err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != original {
+		t.Fatalf("existing target was replaced: %q", got)
+	}
+}
+
+func TestAtomicWriteExclusiveAllowsOnlyOneConcurrentWriter(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "subtitle.srt")
+	const writers = 16
+	start := make(chan struct{})
+	var wait sync.WaitGroup
+	var mu sync.Mutex
+	successes := 0
+	var unexpected []error
+	for index := 0; index < writers; index++ {
+		index := index
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			<-start
+			err := atomicWriteExclusive(target, []byte{byte(index + 1)}, 0o600)
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				successes++
+			} else if !errors.Is(err, os.ErrExist) {
+				unexpected = append(unexpected, err)
+			}
+		}()
+	}
+	close(start)
+	wait.Wait()
+	if len(unexpected) > 0 {
+		t.Fatalf("unexpected exclusive write errors: %v", unexpected)
+	}
+	if successes != 1 {
+		t.Fatalf("successful concurrent writers = %d, want exactly 1", successes)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] == 0 {
+		t.Fatalf("unexpected winner content: %v", got)
+	}
+}
+
+func TestAtomicWriteExclusiveDoesNotFollowExistingSymlink(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(root, "outside.srt")
+	link := filepath.Join(root, "link.srt")
+	const original = "outside content"
+	if err := os.WriteFile(outside, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicWriteExclusive(link, []byte("replacement"), 0o600); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected symlink destination to be treated as existing, got %v", err)
+	}
+	got, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != original {
+		t.Fatalf("symlink target was modified: %q", got)
+	}
+}
+
