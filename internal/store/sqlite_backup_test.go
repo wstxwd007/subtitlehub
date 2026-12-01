@@ -1,0 +1,105 @@
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/wstxwd007/subtitlehub/internal/model"
+)
+
+func TestBackupToIncludesCommittedWALStateAndUsesPrivatePermissions(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "data", "state.db")
+	store, err := Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	want := model.State{
+		Version: model.StateVersion,
+		Settings: model.Settings{
+			MediaRoots:            []string{"/media/movies", "/media/series"},
+			ManualOnlyDirectories: []string{"/media/documentaries"},
+			ScanIntervalMinutes:   45,
+			SubtitleLanguageTag:   "zh-CN",
+		},
+	}
+	if err := store.Save(want); err != nil {
+		t.Fatal(err)
+	}
+
+	backupPath := filepath.Join(root, "backups", "state.db")
+	if err := store.BackupTo(backupPath); err != nil {
+		t.Fatalf("create online backup: %v", err)
+	}
+	info, err := os.Stat(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("backup file permissions = %04o, want 0600", got)
+	}
+
+	backup, err := Open(backupPath)
+	if err != nil {
+		t.Fatalf("open backup: %v", err)
+	}
+	defer backup.Close()
+	got, found, err := backup.Load()
+	if err != nil {
+		t.Fatalf("load backup: %v", err)
+	}
+	if !found {
+		t.Fatal("backup did not contain the committed state")
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("backup state mismatch:
+ got: %#v
+want: %#v", got, want)
+	}
+}
+
+func TestBackupToNeverOverwritesExistingDestination(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	backupPath := filepath.Join(t.TempDir(), "existing.db")
+	const sentinel = "preserve existing backup"
+	if err := os.WriteFile(backupPath, []byte(sentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BackupTo(backupPath); err == nil {
+		t.Fatal("BackupTo succeeded with an existing destination")
+	}
+	got, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != sentinel {
+		t.Fatalf("existing destination changed: %q", got)
+	}
+}
+
+func TestBackupToRemovesPartialFileWhenStoreIsClosed(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	backupPath := filepath.Join(t.TempDir(), "failed", "state.db")
+	if err := store.BackupTo(backupPath); err == nil {
+		t.Fatal("BackupTo succeeded on a closed store")
+	}
+	if _, err := os.Lstat(backupPath); !os.IsNotExist(err) {
+		t.Fatalf("failed backup left a partial file: %v", err)
+	}
+}
