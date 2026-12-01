@@ -1277,6 +1277,9 @@ func (a *App) finishTaskWithSummary(id, status, message, provider string, score 
 }
 
 func (a *App) setLastDownloadPath(fileID int64, path, videoPath string) error {
+	if fileID <= 0 {
+		return nil
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	next := CloneJSON(a.state)
