@@ -23,13 +23,18 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 
 	config := application.Configuration()
 	config.Settings.ProxyURL = "http://proxy-user:proxy-password@proxy.example:8080?token=proxy-token-canary"
+	config.Providers.OpenSubtitles.BaseURL = "https://opensubtitles-user:opensubtitles-pass@api.example.test/v1?api_key=opensubtitles-url-key-canary#opensubtitles-fragment-canary"
+	config.Providers.ASSRT.BaseURL = "https://assrt.example.test/api?access_token=assrt-url-token-canary"
+	config.Providers.SubHD.BaseURL = "https://subhd.example.test?cookie=subhd-url-cookie-canary"
+	config.Providers.SubHD.MirrorURLs = []string{"https://mirror.example.test?auth=mirror-url-auth-canary"}
 	config.Providers.OpenSubtitles.APIKey = "opensubtitles-api-canary"
 	config.Providers.OpenSubtitles.Password = "opensubtitles-password-canary"
 	config.Providers.ASSRT.Token = "assrt-token-canary"
 	config.Providers.SubHD.Cookie = "subhd-cookie-canary"
 	config.Providers.Custom = []model.CustomProviderSettings{{
 		ID: "custom-canary", Name: "Custom Canary", Type: "opensubtitles",
-		Enabled: true, BaseURL: "https://provider.example",
+		Enabled: true, BaseURL: "https://custom-user:custom-pass@provider.example/api?client_secret=custom-url-secret-canary",
+		MirrorURLs: []string{"https://custom-mirror.example.test?x-api-key=custom-mirror-key-canary"},
 		Cookie: "custom-cookie-canary", Token: "custom-token-canary",
 		APIKey: "custom-api-canary", Username: "custom-user",
 		Password: "custom-password-canary",
@@ -54,6 +59,9 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 		"assrt-token-canary", "subhd-cookie-canary",
 		"proxy-user", "proxy-password", "proxy-token-canary",
 		"custom-cookie-canary", "custom-token-canary", "custom-api-canary", "custom-password-canary",
+		"opensubtitles-user", "opensubtitles-pass", "opensubtitles-url-key-canary", "opensubtitles-fragment-canary",
+		"assrt-url-token-canary", "subhd-url-cookie-canary", "mirror-url-auth-canary",
+		"custom-user", "custom-pass", "custom-url-secret-canary", "custom-mirror-key-canary",
 	} {
 		if bytes.Contains(body, []byte(secret)) || strings.Contains(string(body), secret) {
 			t.Fatalf("admin config leaked provider secret %q: %s", secret, body)
@@ -104,5 +112,13 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 	if !strings.Contains(persisted.Settings.ProxyURL, "proxy-user:proxy-password@") ||
 		!strings.Contains(persisted.Settings.ProxyURL, "token=proxy-token-canary") {
 		t.Fatalf("saving the secret-safe config response erased proxy credentials: %q", persisted.Settings.ProxyURL)
+	}
+	if persisted.Providers.OpenSubtitles.BaseURL != "https://opensubtitles-user:opensubtitles-pass@api.example.test/v1?api_key=opensubtitles-url-key-canary#opensubtitles-fragment-canary" ||
+		persisted.Providers.ASSRT.BaseURL != "https://assrt.example.test/api?access_token=assrt-url-token-canary" ||
+		persisted.Providers.SubHD.BaseURL != "https://subhd.example.test?cookie=subhd-url-cookie-canary" ||
+		len(persisted.Providers.SubHD.MirrorURLs) != 1 || persisted.Providers.SubHD.MirrorURLs[0] != "https://mirror.example.test?auth=mirror-url-auth-canary" ||
+		persisted.Providers.Custom[0].BaseURL != "https://custom-user:custom-pass@provider.example/api?client_secret=custom-url-secret-canary" ||
+		len(persisted.Providers.Custom[0].MirrorURLs) != 1 || persisted.Providers.Custom[0].MirrorURLs[0] != "https://custom-mirror.example.test?x-api-key=custom-mirror-key-canary" {
+		t.Fatalf("saving the secret-safe config response erased provider URL credentials: %+v", persisted.Providers)
 	}
 }
