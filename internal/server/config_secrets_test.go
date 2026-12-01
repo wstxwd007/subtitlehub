@@ -33,7 +33,8 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 	config.Providers.SubHD.Cookie = "subhd-cookie-canary"
 	config.Providers.Custom = []model.CustomProviderSettings{{
 		ID: "custom-canary", Name: "Custom Canary", Type: "opensubtitles",
-		Enabled: true, BaseURL: "https://custom-user:custom-pass@provider.example/api?client_secret=custom-url-secret-canary",
+		Enabled: true, BaseURL: "https://custom-url-user:custom-url-pass@provider.example/api?client_secret=custom-url-secret-canary",
+		Username: "custom-account-name",
 		MirrorURLs: []string{"https://custom-mirror.example.test?x-api-key=custom-mirror-key-canary"},
 		Cookie: "custom-cookie-canary", Token: "custom-token-canary",
 		APIKey: "custom-api-canary", Username: "custom-user",
@@ -61,7 +62,7 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 		"custom-cookie-canary", "custom-token-canary", "custom-api-canary", "custom-password-canary",
 		"opensubtitles-user", "opensubtitles-pass", "opensubtitles-url-key-canary", "opensubtitles-fragment-canary",
 		"assrt-url-token-canary", "subhd-url-cookie-canary", "mirror-url-auth-canary",
-		"custom-user", "custom-pass", "custom-url-secret-canary", "custom-mirror-key-canary",
+		"custom-url-user", "custom-url-pass", "custom-url-secret-canary", "custom-mirror-key-canary",
 	} {
 		if bytes.Contains(body, []byte(secret)) || strings.Contains(string(body), secret) {
 			t.Fatalf("admin config leaked provider secret %q: %s", secret, body)
