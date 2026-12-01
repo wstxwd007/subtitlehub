@@ -56,9 +56,7 @@ func TestBackupToIncludesCommittedWALStateAndUsesPrivatePermissions(t *testing.T
 		t.Fatal("backup did not contain the committed state")
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("backup state mismatch:
- got: %#v
-want: %#v", got, want)
+		t.Fatalf("backup state mismatch: got %#v, want %#v", got, want)
 	}
 }
 
