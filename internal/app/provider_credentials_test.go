@@ -21,6 +21,12 @@ func TestProviderCredentialReplaceClearAndCustom(t *testing.T){
  if err:=application.UpdateConfiguration(config);err!=nil{t.Fatal(err)}
  if err:=application.UpdateProviderCredential("custom-os","api_key","replace","custom-api-key-canary");err!=nil{t.Fatal(err)}
  if got:=application.Configuration().Providers.Custom[0].APIKey;got!="custom-api-key-canary"{t.Fatalf("custom API key not persisted: %q",got)}
+ config=application.Configuration()
+ config.Providers.Custom[0].Type="assrt"
+ config.Providers.Custom[0].BaseURL="https://api.assrt.net"
+ if err:=application.UpdateConfiguration(config);err!=nil{t.Fatal(err)}
+ custom:=application.Configuration().Providers.Custom[0]
+ if custom.APIKey!=""||custom.Password!=""||custom.Token!=""{t.Fatalf("type change retained incompatible credentials: %+v",custom)}
 }
 
 func TestProviderCredentialRejectsMaskedAndInvalidValues(t *testing.T){

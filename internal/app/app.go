@@ -345,6 +345,9 @@ func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clear
 		if !exists {
 			continue
 		}
+		if providerSettings.Custom[index].Type != previous.Type {
+			continue
+		}
 		if providerSettings.Custom[index].Cookie == "" && !isCleared(providerSettings.Custom[index].ID+".cookie") {
 			providerSettings.Custom[index].Cookie = previous.Cookie
 		}
