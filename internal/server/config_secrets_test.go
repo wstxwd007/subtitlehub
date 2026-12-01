@@ -117,7 +117,7 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 		persisted.Providers.ASSRT.BaseURL != "https://assrt.example.test/api?access_token=assrt-url-token-canary" ||
 		persisted.Providers.SubHD.BaseURL != "https://subhd.example.test?cookie=subhd-url-cookie-canary" ||
 		len(persisted.Providers.SubHD.MirrorURLs) != 1 || persisted.Providers.SubHD.MirrorURLs[0] != "https://mirror.example.test?auth=mirror-url-auth-canary" ||
-		persisted.Providers.Custom[0].BaseURL != "https://custom-user:custom-pass@provider.example/api?client_secret=custom-url-secret-canary" ||
+		persisted.Providers.Custom[0].BaseURL != "https://custom-url-user:custom-url-pass@provider.example/api?client_secret=custom-url-secret-canary" ||
 		len(persisted.Providers.Custom[0].MirrorURLs) != 1 || persisted.Providers.Custom[0].MirrorURLs[0] != "https://custom-mirror.example.test?x-api-key=custom-mirror-key-canary" {
 		t.Fatalf("saving the secret-safe config response erased provider URL credentials: %+v", persisted.Providers)
 	}
