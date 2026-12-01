@@ -6,9 +6,9 @@
 
 `.github/workflows/docker-publish.yml` 在以下情况执行：
 
-- 推送应用源码到 `main`：构建 `linux/amd64` 和 `linux/arm64`，凭据已配置时推送 `main`、SHA 与 `latest` 标签；仅修改 Markdown 文档或 `docs/` 不会触发镜像构建。
+- 推送应用源码到 `main`：构建 `linux/amd64` 和 `linux/arm64`，凭据已配置时推送 `main` 与完整 SHA 标签；`main` 是开发通道，不移动稳定 `latest`。仅修改 Markdown 文档或 `docs/` 不会触发镜像构建。
 - 推送稳定版本标签 `vX.Y.Z`：构建并推送精确版本、次版本与 `latest`；推送预发布 `v*` 标签（例如 `v0.2.25-rc1`）只发布精确 tag，不移动 `latest`、不创建稳定 semver 别名或 GitHub Release。
-- 推送 `candidate-<完整 40 位 commit SHA>`：只发布与该 commit 绑定的 candidate tag、完整 SHA 镜像标签和 candidate 版本标签；工作流拒绝不匹配的 SHA 或已存在的 candidate tag，避免覆盖。镜像只先推送不可变 SHA tag；双架构漏洞扫描与运行 smoke test 全部通过后，才提升 `main`、`latest`、稳定版本别名或 candidate tag。Candidate 不移动 `latest`、不创建稳定 semver 别名或 GitHub Release。需要重新验证已存在的 candidate 时，使用手动工作流验证 SHA 镜像，不要重用 candidate tag。
+- 推送 `candidate-<完整 40 位 commit SHA>`：只发布与该 commit 绑定的 candidate tag、完整 SHA 镜像标签和 candidate 版本标签；工作流拒绝不匹配的 SHA 或已存在的 candidate tag，避免覆盖。镜像只先推送不可变 SHA tag；双架构漏洞扫描、精确 SHA 的 CI 与运行 smoke test 全部通过后，才提升对应的 `main`、稳定版本别名或 candidate tag；稳定 `latest` 仅由正式稳定版本 tag 更新。Candidate 不移动 `latest`、不创建稳定 semver 别名或 GitHub Release。需要重新验证已存在的 candidate 时，使用手动工作流验证 SHA 镜像，不要重用 candidate tag。
 - 可从 GitHub Actions 页面手动运行；手动运行只发布所选分支标签（若适用）与完整 SHA 标签，不发布 `latest`、稳定版本标签或 candidate tag，也不会自动创建 GitHub Release。`main` 构建使用 `sha-<40 位 SHA>`；版本/candidate tag 构建使用带版本后缀的 SHA tag，避免同一源码提交的开发版与发布版元数据互相覆盖。正式版本发布必须推送 `vX.Y.Z` tag。
 
 Dockerfile 自身执行前端检查/测试、Go 测试和 `go vet`，发布工作流不会绕过这些门禁。构建使用 GitHub Actions BuildKit 缓存，并为镜像生成 SBOM 与 provenance。
@@ -34,7 +34,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-这会触发正式版本构建并发布对应的完整版本、次版本标签以及 `latest`。Docker Hub 标签构建成功后，`github-release.yml` 会自动创建对应的 GitHub Release 并生成变更说明。不要重复创建已存在的版本标签；发布前应确认该版本的 CI 与多架构镜像构建全部通过。
+这会触发正式版本构建并发布对应的完整版本、次版本标签以及 `latest`。开发阶段不要创建正式版本 tag。Docker Hub 标签构建成功后，`github-release.yml` 会自动创建对应的 GitHub Release 并生成变更说明。不要重复创建已存在的版本标签；发布前应确认该版本的 CI 与多架构镜像构建全部通过。
 
 ## 拉取与运行
 
