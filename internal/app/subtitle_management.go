@@ -274,7 +274,14 @@ func (a *App) DeleteMediaSubtitles(targets []SubtitleDeleteTarget) (SubtitleDele
 	a.subtitleFileMu.Unlock()
 
 	if len(removedPaths) > 0 {
-		a.markSubtitleRecordsDeleted(removedPaths)
+		if err := a.markSubtitleRecordsDeleted(removedPaths); err != nil {
+			a.logger.Warn("保存字幕删除记录失败", "error", err)
+			for index := range result.Outcomes {
+				if result.Outcomes[index].Status == "deleted" {
+					result.Outcomes[index].Message += "；文件已删除，但下载历史状态保存失败"
+				}
+			}
+		}
 		for videoPath := range changedVideos {
 			a.patchMediaIndexSubtitlesRemoved(videoPath, removedPaths)
 			a.clearScanRecord(videoPath)
@@ -359,21 +366,30 @@ func (a *App) validSubtitleDeletePaths(videoPath, subtitlePath string) ([]string
 	return paths, nil
 }
 
-func (a *App) markSubtitleRecordsDeleted(paths []string) {
+func (a *App) markSubtitleRecordsDeleted(paths []string) error {
 	deleted := make(map[string]struct{}, len(paths))
 	for _, path := range paths {
 		deleted[filepath.Clean(path)] = struct{}{}
 	}
 	now := time.Now()
 	a.mu.Lock()
-	for index := range a.state.Downloads {
-		if _, exists := deleted[filepath.Clean(a.state.Downloads[index].SavedPath)]; exists &&
-			a.state.Downloads[index].DeletedAt.IsZero() {
-			a.state.Downloads[index].DeletedAt = now
+	defer a.mu.Unlock()
+
+	// Persist a candidate before publishing the deleted markers. If SQLite
+	// rejects the write, the live state must remain aligned with the durable
+	// download history rather than showing a deletion that will disappear on
+	// restart.
+	next := migrateState(CloneJSON(a.state))
+	changed := false
+	for index := range next.Downloads {
+		if _, exists := deleted[filepath.Clean(next.Downloads[index].SavedPath)]; exists &&
+			next.Downloads[index].DeletedAt.IsZero() {
+			next.Downloads[index].DeletedAt = now
+			changed = true
 		}
 	}
-	if err := a.persistLocked(); err != nil {
-		a.logger.Warn("保存字幕删除记录失败", "error", err)
+	if !changed {
+		return nil
 	}
-	a.mu.Unlock()
+	return a.persistCandidateLocked(next)
 }
