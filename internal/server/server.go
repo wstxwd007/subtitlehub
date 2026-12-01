@@ -79,11 +79,7 @@ func NewWithAuth(application *app.App, version string, logger *slog.Logger, mana
 func (s *Server) Handler() http.Handler { return s.handler }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok", "service": "subtitlehub", "version": s.version,
-		"web_bundle": s.webBundle,
-		"time":       time.Now().Format(time.RFC3339),
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
@@ -130,8 +126,10 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-SubtitleHub-Version", s.version)
-		w.Header().Set("X-SubtitleHub-Web-Bundle", s.webBundle)
+		if r.URL.Path != "/healthz" {
+			w.Header().Set("X-SubtitleHub-Version", s.version)
+			w.Header().Set("X-SubtitleHub-Web-Bundle", s.webBundle)
+		}
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")

@@ -14,12 +14,19 @@ const adminSessionCookie = "subtitlehub_session"
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
  return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
-  if !strings.HasPrefix(r.URL.Path,"/api/admin/") { next.ServeHTTP(w,r);return }
+  publicAuthRoute := (r.Method == http.MethodGet && r.URL.Path == "/api/auth/status") ||
+   (r.Method == http.MethodPost && (r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout"))
+  adminRoute := strings.HasPrefix(r.URL.Path,"/api/admin/")
+  passwordRoute := r.Method == http.MethodPost && r.URL.Path == "/api/auth/password"
+  if !publicAuthRoute && !adminRoute && !passwordRoute {
+   if strings.HasPrefix(r.URL.Path,"/api/") || strings.HasPrefix(r.URL.Path,"/v1/") { writeAPIError(w,http.StatusNotFound,errors.New("接口不存在"));return }
+   next.ServeHTTP(w,r);return
+  }
+  if publicAuthRoute { next.ServeHTTP(w,r);return }
   if s.auth==nil { writeAPIError(w,http.StatusServiceUnavailable,errors.New("administrator authentication unavailable"));return }
   cookie,err:=r.Cookie(adminSessionCookie)
   if err!=nil||!s.auth.Validate(cookie.Value) {
-   writeAPIError(w,http.StatusUnauthorized,errors.New("authentication required"))
-   return
+   writeAPIError(w,http.StatusUnauthorized,errors.New("authentication required"));return
   }
   next.ServeHTTP(w,r)
  })

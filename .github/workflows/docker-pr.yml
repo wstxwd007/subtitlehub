@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event.pull_request.draft == false
     name: Build linux/amd64 and linux/arm64 without publishing
     runs-on: ubuntu-latest
     steps:
