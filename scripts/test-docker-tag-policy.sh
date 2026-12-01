@@ -21,6 +21,7 @@ assert_policy() {
 assert_policy push refs/heads/main true false false
 assert_policy push refs/tags/v0.2.25 true true true
 assert_policy push refs/tags/v0.2.25-rc1 false false true
+assert_policy push refs/tags/candidate-abc123 false false true
 assert_policy workflow_dispatch refs/heads/main false false false
 assert_policy workflow_dispatch refs/tags/v0.2.25 false false false
 assert_policy push refs/heads/feature false false false
