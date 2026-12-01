@@ -252,7 +252,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="wstxwd007/subtitlehub:sha-${GITHUB_SHA::7}"
+          image="wstxwd007/subtitlehub:sha-${GITHUB_SHA}"
           data_volume=""
           container=""
           cleanup() {
