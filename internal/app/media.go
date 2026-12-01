@@ -397,7 +397,7 @@ func (a *App) saveDownloadedSubtitleForMedia(
 	if err != nil {
 		return MediaDownloadResult{}, fmt.Errorf("写入媒体目录失败：%w", err)
 	}
-	a.setLastDownloadPath(fileID, destination, videoPath)
+	historyErr := a.setLastDownloadPath(fileID, destination, videoPath)
 	a.patchMediaIndexSubtitle(videoPath, destination)
 	a.clearScanRecord(videoPath)
 	a.InvalidateMediaIndex()
@@ -408,6 +408,9 @@ func (a *App) saveDownloadedSubtitleForMedia(
 	if ref, ok := a.FileRef(fileID); ok {
 		result.Provider = ref.Provider
 		result.Score = ref.Score
+	}
+	if historyErr != nil {
+		return result, fmt.Errorf("字幕已保存到 %s，但下载记录持久化失败：%w", destination, historyErr)
 	}
 	return result, nil
 }

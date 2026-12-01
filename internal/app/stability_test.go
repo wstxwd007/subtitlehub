@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -253,3 +255,87 @@ func TestScanStateBatchPersistsManyMutationsOnceAndFlushesOnCancellation(t *test
 		t.Fatalf("canceled scan flush count = %d, want 1", got-beforeCancel)
 	}
 }
+
+func TestScanStateBatchRollsBackMemoryWhenPersistenceFails(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	application, err := Open(dataDir, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := CloneJSON(application.state)
+	batch := &statePersistBatch{original: &baseline}
+	ctx := context.WithValue(context.Background(), statePersistBatchKey{}, batch)
+	application.recordScanFailureForContext(ctx, "/media/Example.mkv", "signature", "search", "failed", time.Now())
+	if reflect.DeepEqual(application.state, baseline) {
+		t.Fatal("test mutation did not change in-memory state")
+	}
+
+	application.persistStateFn = func(model.State) error { return errors.New("simulated disk full") }
+	if err := application.flushStatePersistBatch(batch); err == nil {
+		t.Fatal("expected persistence failure")
+	}
+	if !reflect.DeepEqual(application.state, baseline) {
+		t.Fatalf("failed batch left mutated in-memory state: got %#v, want %#v", application.state.ScanRecords, baseline.ScanRecords)
+	}
+	application.persistStateFn = nil
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := Open(dataDir, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	if len(restarted.state.ScanRecords) != len(baseline.ScanRecords) || !reflect.DeepEqual(restarted.state.ScanRecords, baseline.ScanRecords) && len(baseline.ScanRecords) > 0 {
+		t.Fatalf("failed batch changed persisted scan records: got %#v, want %#v", restarted.state.ScanRecords, baseline.ScanRecords)
+	}
+}
+
+func TestDownloadHistoryUpdatesAreAtomicOnPersistenceFailure(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	application, err := Open(dataDir, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.mu.Lock()
+	application.state.FileRefs = []model.FileRef{{ID: 1, Provider: "provider"}}
+	application.state.Downloads = []model.DownloadRecord{{ID: "download", FileID: 1, Name: "movie.srt"}}
+	if err := application.persistLocked(); err != nil {
+		application.mu.Unlock()
+		t.Fatal(err)
+	}
+	baseline := CloneJSON(application.state)
+	application.persistStateFn = func(model.State) error { return errors.New("simulated disk full") }
+	application.mu.Unlock()
+
+	if err := application.recordProcessedDownload(context.Background(), 1, "web", model.DownloadedFile{Name: "new.srt", Content: []byte("subtitle")}); err == nil {
+		t.Fatal("expected download-history persistence failure")
+	}
+	if !reflect.DeepEqual(application.state.Downloads, baseline.Downloads) || !reflect.DeepEqual(application.state.FileRefs, baseline.FileRefs) {
+		t.Fatal("failed download record update changed in-memory history")
+	}
+	if err := application.setLastDownloadPath(1, "/downloads/movie.srt", "/media/movie.mkv"); err == nil {
+		t.Fatal("expected saved-path persistence failure")
+	}
+	if !reflect.DeepEqual(application.state.Downloads, baseline.Downloads) || !reflect.DeepEqual(application.state.FileRefs, baseline.FileRefs) {
+		t.Fatal("failed saved-path update changed in-memory history")
+	}
+	application.persistStateFn = nil
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := Open(dataDir, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	if len(restarted.state.Downloads) != len(baseline.Downloads) || len(restarted.state.Downloads) != 1 {
+		t.Fatalf("failed download-history updates changed record count: got %d, want 1", len(restarted.state.Downloads))
+	}
+	if restarted.state.Downloads[0].ID != baseline.Downloads[0].ID ||
+		restarted.state.Downloads[0].SavedPath != "" ||
+		restarted.state.Downloads[0].VideoPath != "" {
+		t.Fatalf("failed history update was persisted: %#v", restarted.state.Downloads[0])
+	}
+}
+
