@@ -39,7 +39,7 @@
   {#if error}
    <p class="auth-error" role="alert">{error}</p>
   {:else if !initialized}
-   <p class="auth-description">管理员账户尚未初始化。为防止网络访问者抢占账户，请在 QNAP 本地终端或容器控制台执行管理员初始化命令，然后刷新本页面。</p>
+   <p class="auth-description">管理员账户尚未初始化。为防止网络访问者抢占账户，请在 QNAP 本地终端执行容器管理员命令，然后刷新本页面。命令必须以应用配置的 PUID/PGID 运行（默认 1000:1000），以确保凭据文件归服务进程所有。</p>
    <p class="auth-command"><code>/usr/local/bin/subtitlehub admin init</code></p>
   {:else}
    <form on:submit|preventDefault={login}>

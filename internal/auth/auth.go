@@ -104,7 +104,7 @@ func(m *Manager)ChangePassword(token,password string)error{
  m.mu.Lock();m.cleanupLocked(m.now());_,ok:=m.sessions[tokenDigest(token)];m.mu.Unlock()
  if !ok{return ErrInvalidSession};if err:=validatePassword(password);err!=nil{return err}
  record,err:=m.makePasswordRecord(password);if err!=nil{return err}
- m.mu.Lock();defer m.mu.Unlock();current,ok=m.sessions[tokenDigest(token)]
+ m.mu.Lock();defer m.mu.Unlock();current,ok:=m.sessions[tokenDigest(token)]
  if !ok||!m.now().Before(current.ExpiresAt){return ErrInvalidSession}
  if err:=m.persist(record);err!=nil{return err}
  m.credential=&record;m.sessions=make(map[string]session);m.attempts=make(map[string]loginAttempt);return nil
