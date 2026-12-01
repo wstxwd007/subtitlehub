@@ -23,6 +23,7 @@ type Server struct {
 	webBundle string
 	logger    *slog.Logger
 	auth      *auth.Manager
+	security  *requestSecurity
 	assets    fs.FS
 	handler   http.Handler
 }
@@ -72,7 +73,8 @@ func New(application *app.App, version string, logger *slog.Logger) *Server {
 func NewWithAuth(application *app.App, version string, logger *slog.Logger, manager *auth.Manager) *Server {
 	s := New(application, version, logger)
 	s.auth = manager
-	s.handler = s.authMiddleware(s.handler)
+	s.security = loadRequestSecurity()
+	s.handler = s.requestSecurityMiddleware(s.authMiddleware(s.handler))
 	return s
 }
 

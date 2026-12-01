@@ -39,7 +39,7 @@ const (
  maxConcurrentHashes=2
 )
 type passwordRecord struct { Version int `json:"version"`; Salt string `json:"salt"`; Hash string `json:"hash"`; CreatedAt time.Time `json:"created_at"` }
-type session struct { ExpiresAt time.Time }
+type session struct { ExpiresAt time.Time; CSRFToken string }
 type loginAttempt struct { StartedAt time.Time; Count int }
 type Manager struct {
  mu sync.Mutex
@@ -91,14 +91,25 @@ func(m *Manager)Login(remote,password string)(string,time.Time,error){
  if m.credential==nil||m.credential.Hash!=record.Hash||m.credential.Salt!=record.Salt{return "",time.Time{},ErrInvalidCredentials}
  if len(m.sessions)>=maxSessions{return "",time.Time{},ErrSessionCapacity}
  token:=make([]byte,32);if _,err:=rand.Read(token);err!=nil{return "",time.Time{},fmt.Errorf("generate session token: %w",err)}
- raw:=hex.EncodeToString(token);expires:=m.now().Add(sessionLifetime)
- m.sessions[tokenDigest(raw)]=session{ExpiresAt:expires};delete(m.attempts,key)
+ raw:=hex.EncodeToString(token)
+ csrf:=make([]byte,32);if _,err:=rand.Read(csrf);err!=nil{return "",time.Time{},fmt.Errorf("generate CSRF token: %w",err)}
+ csrfValue:=hex.EncodeToString(csrf)
+ expires:=m.now().Add(sessionLifetime)
+ m.sessions[tokenDigest(raw)]=session{ExpiresAt:expires,CSRFToken:csrfValue};delete(m.attempts,key)
  return raw,expires,nil
 }
 func(m *Manager)Validate(token string)bool{
  if len(token)!=64{return false}
  m.mu.Lock();defer m.mu.Unlock();now:=m.now();m.cleanupLocked(now)
  current,ok:=m.sessions[tokenDigest(token)];return ok&&now.Before(current.ExpiresAt)
+}
+func(m *Manager)CSRF(token string)(string,bool){
+ if len(token)!=64{return "",false}
+ m.mu.Lock();defer m.mu.Unlock()
+ now:=m.now();m.cleanupLocked(now)
+ current,ok:=m.sessions[tokenDigest(token)]
+ if !ok||!now.Before(current.ExpiresAt)||current.CSRFToken==""{return "",false}
+ return current.CSRFToken,true
 }
 func(m *Manager)Logout(token string){if len(token)!=64{return};m.mu.Lock();defer m.mu.Unlock();delete(m.sessions,tokenDigest(token))}
 func(m *Manager)ChangePassword(token,password string)error{

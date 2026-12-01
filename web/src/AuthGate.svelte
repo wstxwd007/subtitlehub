@@ -1,7 +1,7 @@
 <script lang="ts">
  export let initialized = false;
  export let error = '';
- export let onAuthenticated: () => void;
+ export let onAuthenticated: (csrfToken: string) => void;
  let password = '';
  let busy = false;
  let loginError = '';
@@ -22,7 +22,7 @@
     throw new Error(payload.error || '登录失败，请检查密码或稍后重试');
    }
    password = '';
-   onAuthenticated();
+   onAuthenticated(typeof payload.data?.csrf_token === 'string' ? payload.data.csrf_token : '');
   } catch (cause) {
    loginError = cause instanceof Error ? cause.message : '登录失败';
   } finally {

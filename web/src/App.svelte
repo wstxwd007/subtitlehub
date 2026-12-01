@@ -449,6 +449,7 @@
   let authInitialized = false;
   let authenticated = false;
   let authError = '';
+  let csrfToken = '';
   let overviewLoading = true;
   let overviewError = '';
   let configLoading = false;
@@ -621,6 +622,7 @@
       if (!response.ok || payload.ok === false) throw new Error(payload.error || '无法读取认证状态');
       authInitialized = Boolean(payload.data?.initialized);
       authenticated = Boolean(payload.data?.authenticated);
+      csrfToken = typeof payload.data?.csrf_token === 'string' ? payload.data.csrf_token : '';
       authError = '';
     } catch (error) {
       authError = error instanceof Error ? error.message : '认证服务不可用';
@@ -630,8 +632,9 @@
     if (authenticated) void refreshOverview().finally(() => scheduleOverviewPoll());
   }
 
-  function handleAuthenticated() {
+  function handleAuthenticated(token: string) {
     overviewPollingStopped = false;
+    csrfToken = token;
     authenticated = true;
     authInitialized = true;
     authError = '';
@@ -640,7 +643,7 @@
 
   async function logoutAdmin() {
     try {
-      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrfToken } });
     } finally {
       overviewPollingStopped = true;
       authenticated = false;
@@ -660,7 +663,7 @@
     try {
       const response = await fetch('/api/auth/password', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
         credentials: 'same-origin',
         body: JSON.stringify({ password: next })
       });

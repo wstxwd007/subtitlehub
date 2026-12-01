@@ -28,19 +28,20 @@ func TestRouteInventoryDefaultsToAdminSession(t *testing.T) {
   {"POST","/api/admin/providers/assrt/test"},
  }
  for _,route:=range routes{
-  request:=httptest.NewRequest(route.method,route.path,nil)
+  request:=localRequest(route.method,route.path,nil)
+  if isUnsafeMethod(route.method){request.Header.Set("Origin","http://127.0.0.1")}
   response:=httptest.NewRecorder();handler.ServeHTTP(response,request)
   if response.Code!=http.StatusUnauthorized{t.Errorf("%s %s returned %d, want 401",route.method,route.path,response.Code)}
  }
  for _,path:=range []string{"/api/future-sensitive","/v1/future-sensitive"}{
-  response:=httptest.NewRecorder();handler.ServeHTTP(response,httptest.NewRequest(http.MethodGet,path,nil))
+  response:=httptest.NewRecorder();handler.ServeHTTP(response,localRequest(http.MethodGet,path,nil))
   if response.Code!=http.StatusNotFound{t.Errorf("unknown API %s returned %d, want 404",path,response.Code)}
  }
 }
 
 func TestHealthEndpointIsMinimal(t *testing.T){
  application,err:=app.Open(t.TempDir(),slog.New(slog.NewTextHandler(io.Discard,nil)));if err!=nil{t.Fatal(err)};defer application.Close()
- response:=httptest.NewRecorder();NewWithAuth(application,"private-version",nil,nil).Handler().ServeHTTP(response,httptest.NewRequest(http.MethodGet,"/healthz",nil))
+ response:=httptest.NewRecorder();NewWithAuth(application,"private-version",nil,nil).Handler().ServeHTTP(response,localRequest(http.MethodGet,"/healthz",nil))
  if response.Code!=http.StatusOK{t.Fatalf("health status=%d",response.Code)}
  var body map[string]any
  if err:=json.Unmarshal(response.Body.Bytes(),&body);err!=nil{t.Fatal(err)}
