@@ -190,8 +190,10 @@ func (a *App) UploadSubtitles(
 		outcome.SavedPath = destination
 		outcome.Message = "已保存到视频旁"
 		result.Uploaded++
+		if historyErr := a.recordLocalUpload(processed.Name, destination, target.Path); historyErr != nil {
+			outcome.Message = "已保存到视频旁，但下载历史记录保存失败：" + historyErr.Error()
+		}
 		result.Outcomes = append(result.Outcomes, outcome)
-		a.recordLocalUpload(processed.Name, destination, target.Path)
 		a.patchMediaIndexSubtitle(target.Path, destination)
 		a.clearScanRecord(target.Path)
 	}
@@ -372,16 +374,17 @@ func uploadEpisodeNumbers(name string) (int, int) {
 	return season, episode
 }
 
-func (a *App) recordLocalUpload(name, destination, videoPath string) {
+func (a *App) recordLocalUpload(name, destination, videoPath string) error {
 	a.mu.Lock()
-	a.state.Downloads = append([]model.DownloadRecord{{
+	defer a.mu.Unlock()
+	next := cloneState(a.state)
+	next.Downloads = append([]model.DownloadRecord{{
 		ID: randomHex(8), Provider: "local-upload", ProviderNameSnapshot: "本地上传",
 		ProviderType: "upload", Name: name, SavedPath: destination, VideoPath: videoPath,
 		Client: "web-upload", CreatedAt: time.Now(),
-	}}, a.state.Downloads...)
-	trimState(&a.state)
-	_ = a.persistLocked()
-	a.mu.Unlock()
+	}}, next.Downloads...)
+	trimState(&next)
+	return a.persistCandidateLocked(next)
 }
 
 func (a *App) recordUploadTask(target string, result MediaUploadResult, canceled bool) {

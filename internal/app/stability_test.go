@@ -262,7 +262,7 @@ func TestScanStateBatchRollsBackMemoryWhenPersistenceFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseline := CloneJSON(application.state)
+	baseline := cloneState(application.state)
 	batch := &statePersistBatch{original: &baseline}
 	ctx := context.WithValue(context.Background(), statePersistBatchKey{}, batch)
 	application.recordScanFailureForContext(ctx, "/media/Example.mkv", "signature", "search", "failed", time.Now())
@@ -336,6 +336,76 @@ func TestDownloadHistoryUpdatesAreAtomicOnPersistenceFailure(t *testing.T) {
 		restarted.state.Downloads[0].SavedPath != "" ||
 		restarted.state.Downloads[0].VideoPath != "" {
 		t.Fatalf("failed history update was persisted: %#v", restarted.state.Downloads[0])
+	}
+}
+
+func TestSetMediaIgnoredRollsBackWhenPersistenceFails(t *testing.T) {
+	root := t.TempDir()
+	mediaRoot := filepath.Join(root, "media")
+	if err := os.MkdirAll(mediaRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	videoPath := filepath.Join(mediaRoot, "Movie.2025.mkv")
+	if err := os.WriteFile(videoPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(root, "data")
+	application, err := Open(dataDir, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := application.Configuration()
+	config.Settings.MediaRoots = []string{mediaRoot}
+	if err := application.UpdateConfiguration(config); err != nil {
+		t.Fatal(err)
+	}
+	baseline := cloneState(application.state)
+	application.persistStateFn = func(model.State) error { return errors.New("simulated disk full") }
+	if _, err := application.SetMediaIgnored(videoPath, true); err == nil {
+		t.Fatal("expected ignored-media persistence failure")
+	}
+	if !reflect.DeepEqual(application.state.IgnoredMedia, baseline.IgnoredMedia) {
+		t.Fatalf("failed ignore update changed in-memory state: got %#v, want %#v", application.state.IgnoredMedia, baseline.IgnoredMedia)
+	}
+	application.persistStateFn = nil
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := Open(dataDir, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	if !reflect.DeepEqual(restarted.state.IgnoredMedia, baseline.IgnoredMedia) {
+		t.Fatalf("failed ignore update changed persisted state: got %#v, want %#v", restarted.state.IgnoredMedia, baseline.IgnoredMedia)
+	}
+}
+
+func TestRecordLocalUploadRollsBackWhenPersistenceFails(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	application, err := Open(dataDir, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := cloneState(application.state)
+	application.persistStateFn = func(model.State) error { return errors.New("simulated disk full") }
+	if err := application.recordLocalUpload("Movie.zh.srt", "/media/Movie.zh.srt", "/media/Movie.mkv"); err == nil {
+		t.Fatal("expected local upload history persistence failure")
+	}
+	if !reflect.DeepEqual(application.state.Downloads, baseline.Downloads) {
+		t.Fatalf("failed local upload history update changed in-memory state: got %#v, want %#v", application.state.Downloads, baseline.Downloads)
+	}
+	application.persistStateFn = nil
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := Open(dataDir, stabilityTestLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	if !reflect.DeepEqual(restarted.state.Downloads, baseline.Downloads) {
+		t.Fatalf("failed local upload history update changed persisted state: got %#v, want %#v", restarted.state.Downloads, baseline.Downloads)
 	}
 }
 

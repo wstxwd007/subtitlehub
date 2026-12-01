@@ -305,8 +305,9 @@ func (a *App) SetMediaIgnored(requestedPath string, ignored bool) (MediaIgnoreRe
 		identity.seriesKey = strings.ToLower(filepath.ToSlash(identity.directoryPath) + "|" + label)
 	}
 	a.mu.Lock()
-	filtered := make([]model.IgnoredMediaRule, 0, len(a.state.IgnoredMedia))
-	for _, rule := range a.state.IgnoredMedia {
+	next := cloneState(a.state)
+	filtered := make([]model.IgnoredMediaRule, 0, len(next.IgnoredMedia))
+	for _, rule := range next.IgnoredMedia {
 		matches := rule.Scope == scope
 		if scope == "series" {
 			matches = matches && rule.SeriesKey == identity.seriesKey
@@ -329,8 +330,8 @@ func (a *App) SetMediaIgnored(requestedPath string, ignored bool) (MediaIgnoreRe
 		}
 		filtered = append(filtered, rule)
 	}
-	a.state.IgnoredMedia = filtered
-	err = a.persistLocked()
+	next.IgnoredMedia = filtered
+	err = a.persistCandidateLocked(next)
 	a.mu.Unlock()
 	if err != nil {
 		return MediaIgnoreResult{}, err

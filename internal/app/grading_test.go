@@ -138,9 +138,11 @@ func TestGradeFailureMessagesAndHistorySnapshots(t *testing.T) {
 	}
 	defer a.Close()
 	candidate := model.SearchResult{Provider: "assrt", ProviderFileID: "one", FileName: "one.srt", MatchGrade: model.MatchGradeS, MatchGradeReasons: []string{"ID exact"}, ReleaseFitLevel: "good", IdentityFit: model.IdentityFitEvidence{IMDB: "exact"}, ReleaseFit: model.ReleaseFitEvidence{Source: "exact"}}
-	a.mu.Lock()
-	id := a.registerFileRefLocked(candidate)
-	a.mu.Unlock()
+	results := []model.SearchResult{candidate}
+	if err = a.registerSearchResults(results); err != nil {
+		t.Fatal(err)
+	}
+	id := results[0].FileID
 	if err = a.recordProcessedDownload(context.Background(), id, "test", model.DownloadedFile{Name: "one.srt"}); err != nil {
 		t.Fatal(err)
 	}
