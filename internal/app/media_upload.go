@@ -377,7 +377,7 @@ func uploadEpisodeNumbers(name string) (int, int) {
 func (a *App) recordLocalUpload(name, destination, videoPath string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	next := CloneJSON(a.state)
+	next := cloneState(a.state)
 	next.Downloads = append([]model.DownloadRecord{{
 		ID: randomHex(8), Provider: "local-upload", ProviderNameSnapshot: "本地上传",
 		ProviderType: "upload", Name: name, SavedPath: destination, VideoPath: videoPath,
