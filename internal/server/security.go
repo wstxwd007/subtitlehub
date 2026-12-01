@@ -79,15 +79,19 @@ func (cfg *requestSecurity) trustedProxy(r *http.Request)bool{
  for _,network:=range cfg.trustedProxies{if network.Contains(ip){return true}}
  return false
 }
-func (cfg *requestSecurity) authority(r *http.Request)(string,string,error){
+func (cfg *requestSecurity) rawAuthority(r *http.Request)(string,error){
  authority:=r.Host
  if cfg.trustedProxy(r) {
   forwarded:=strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
   if forwarded!="" {
-   if strings.Contains(forwarded,","){return "","",errors.New("ambiguous forwarded host")}
+   if strings.Contains(forwarded,","){return "",errors.New("ambiguous forwarded host")}
    authority=forwarded
   }
  }
+ return authority,nil
+}
+func (cfg *requestSecurity) authority(r *http.Request)(string,string,error){
+ authority,err:=cfg.rawAuthority(r);if err!=nil{return "","",err}
  scheme:="http";if cfg.isHTTPS(r){scheme="https"}
  return normalizeAuthority(authority,scheme)
 }
@@ -131,7 +135,12 @@ func (s *Server) requestSecurityMiddleware(next http.Handler)http.Handler{
   secure:=cfg.isHTTPS(r)
   if cfg.forceHTTPS&&!secure&&r.URL.Path!="/healthz" {
    if r.Method==http.MethodGet||r.Method==http.MethodHead{
-    target:=url.URL{Scheme:"https",Host:authority,Path:r.URL.Path,RawQuery:r.URL.RawQuery}
+    rawHost,hostErr:=cfg.rawAuthority(r)
+    if hostErr!=nil{writeAPIError(w,http.StatusBadRequest,errors.New("invalid forwarded host"));return}
+    _,httpsAuthority,hostErr:=normalizeAuthority(rawHost,"https")
+    if hostErr!=nil{writeAPIError(w,http.StatusBadRequest,errors.New("invalid forwarded host"));return}
+    httpsAuthority=strings.TrimSuffix(httpsAuthority,":443")
+    target:=url.URL{Scheme:"https",Host:httpsAuthority,Path:r.URL.Path,RawQuery:r.URL.RawQuery}
     http.Redirect(w,r,target.String(),http.StatusPermanentRedirect);return
    }
    writeAPIError(w,http.StatusUpgradeRequired,errors.New("HTTPS is required"));return

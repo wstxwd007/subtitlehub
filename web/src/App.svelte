@@ -647,6 +647,7 @@
     } finally {
       overviewPollingStopped = true;
       authenticated = false;
+      csrfToken = '';
       overview = null;
       overviewError = '';
       if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
@@ -669,7 +670,10 @@
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload.ok === false) throw new Error(payload.error || '密码修改失败');
-      await logoutAdmin();
+      overviewPollingStopped = true;
+      authenticated = false;
+      csrfToken = '';
+      overview = null;
     } catch (error) {
       window.alert(error instanceof Error ? error.message : '密码修改失败');
     }
@@ -693,6 +697,8 @@
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
 	  const headers = new Headers(options.headers || {});
+      const method = (options.method || 'GET').toUpperCase();
+      if (!(['GET', 'HEAD', 'OPTIONS'].includes(method)) && csrfToken) headers.set('X-CSRF-Token', csrfToken);
 	  if (!(options.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
       const response = await fetch(url, {
         ...options,
