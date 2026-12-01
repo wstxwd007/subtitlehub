@@ -24,14 +24,14 @@ jobs:
         run: bash scripts/test-docker-tag-policy.sh
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.x'
           cache-dependency-path: go.mod
@@ -55,7 +55,7 @@ jobs:
           });
           console.log(JSON.stringify({ counts, packages: rows }, null, 2));
           const summary = [
-            "### npm dependency audit (informational until current advisories are triaged)",
+            "### npm dependency audit (HIGH/CRITICAL findings block CI)",
             "",
             `- Critical: ${counts.critical ?? 0}; high: ${counts.high ?? 0}; moderate: ${counts.moderate ?? 0}; low: ${counts.low ?? 0}`,
             "",
@@ -74,3 +74,6 @@ jobs:
           go test ./...
           go test -race ./...
           go vet ./...
+
+      - name: Check Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
