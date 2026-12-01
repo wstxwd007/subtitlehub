@@ -304,7 +304,7 @@ func TestDownloadHistoryUpdatesAreAtomicOnPersistenceFailure(t *testing.T) {
 		application.mu.Unlock()
 		t.Fatal(err)
 	}
-	baseline := cloneState(application.state)
+	baseline := CloneJSON(application.state)
 	application.persistStateFn = func(model.State) error { return errors.New("simulated disk full") }
 	application.mu.Unlock()
 
