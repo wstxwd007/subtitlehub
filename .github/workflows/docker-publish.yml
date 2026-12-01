@@ -33,7 +33,7 @@ jobs:
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Resolve application version
         id: version
@@ -42,11 +42,17 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             version="${GITHUB_REF_NAME#v}"
           elif [[ "${GITHUB_REF}" == refs/tags/candidate-* ]]; then
-            version="0.2.24-candidate.${GITHUB_SHA::7}"
+            version="0.2.24-candidate.${GITHUB_SHA}"
           else
             version="0.2.24-dev.${GITHUB_SHA::7}"
           fi
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            sha_tag="sha-${GITHUB_SHA}-${version}"
+          else
+            sha_tag="sha-${GITHUB_SHA}"
+          fi
           echo "value=${version}" >> "${GITHUB_OUTPUT}"
+          echo "sha_tag=${sha_tag}" >> "${GITHUB_OUTPUT}"
 
       - name: Resolve Docker tag policy
         id: tag-policy
@@ -61,6 +67,63 @@ jobs:
           username: ${{ env.DOCKERHUB_USERNAME }}
           password: ${{ env.DOCKERHUB_TOKEN }}
 
+      - name: Check immutable image tags
+        id: immutable
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        env:
+          IMAGE: wstxwd007/subtitlehub
+          EXPECTED_VERSION: ${{ steps.version.outputs.value }}
+          SHA_TAG: ${{ steps.version.outputs.sha_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          inspect_raw() {
+            docker buildx imagetools inspect --raw "$1" 2>&1
+          }
+          is_not_found() {
+            grep -Eqi 'manifest unknown|no such manifest|not found|404' <<<"$1"
+          }
+
+          if existing="$(inspect_raw "${IMAGE}:${SHA_TAG}")"; then
+            existing_version="$(jq -r '.annotations["org.opencontainers.image.version"] // empty' <<<"$existing")"
+            existing_revision="$(jq -r '.annotations["org.opencontainers.image.revision"] // empty' <<<"$existing")"
+            if [[ "$existing_version" != "$EXPECTED_VERSION" || "$existing_revision" != "$GITHUB_SHA" ]]; then
+              echo "Existing SHA tag is bound to different version/revision; refusing to overwrite it" >&2
+              exit 1
+            fi
+            echo "sha_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            if ! is_not_found "$existing"; then
+              echo "$existing" >&2
+              echo "Unable to verify immutable SHA tag; failing closed" >&2
+              exit 1
+            fi
+            echo "sha_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "${GITHUB_REF}" == refs/tags/candidate-* ]]; then
+            expected="candidate-${GITHUB_SHA}"
+            if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+              echo "Candidate tag must be exactly $expected for this source commit" >&2
+              exit 1
+            fi
+            immutable_tags=("$GITHUB_REF_NAME" "$EXPECTED_VERSION")
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            immutable_tags=("$GITHUB_REF_NAME")
+          else
+            immutable_tags=()
+          fi
+          for tag in "${immutable_tags[@]}"; do
+            if existing="$(inspect_raw "${IMAGE}:${tag}")"; then
+              echo "Immutable tag already exists; refusing to overwrite ${tag}" >&2
+              exit 1
+            elif ! is_not_found "$existing"; then
+              echo "$existing" >&2
+              echo "Unable to prove immutable tag ${tag} is absent; failing closed" >&2
+              exit 1
+            fi
+          done
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -74,7 +137,7 @@ jobs:
             type=semver,pattern={{version}},enable=${{ steps.tag-policy.outputs.publish_version == 'true' }}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.tag-policy.outputs.publish_version == 'true' }}
             type=raw,value=${{ steps.version.outputs.value }},enable=${{ startsWith(github.ref, 'refs/tags/candidate-') }}
-            type=sha,prefix=sha-
+            type=raw,value=${{ steps.version.outputs.sha_tag }}
             type=raw,value=latest,enable=${{ steps.tag-policy.outputs.publish_latest == 'true' }}
           labels: |
             org.opencontainers.image.version=${{ steps.version.outputs.value }}
@@ -116,6 +179,7 @@ jobs:
 
       - name: Build and push multi-platform image
         id: build
+        if: ${{ steps.immutable.outputs.sha_exists != 'true' || env.DOCKERHUB_USERNAME == '' || env.DOCKERHUB_TOKEN == '' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           # Keep recent build diagnostics available while minimizing the shared
@@ -128,7 +192,7 @@ jobs:
           push: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
           build-args: |
             APP_VERSION=${{ steps.version.outputs.value }}
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: wstxwd007/subtitlehub:${{ steps.version.outputs.sha_tag }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha
@@ -137,17 +201,20 @@ jobs:
           sbom: true
 
       - name: Verify published multi-arch manifest and version metadata
+        id: manifest
         if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
         env:
           EXPECTED_VERSION: ${{ steps.version.outputs.value }}
+          SHA_TAG: ${{ steps.version.outputs.sha_tag }}
         shell: bash
         run: |
           set -euo pipefail
-          image="wstxwd007/subtitlehub:sha-${GITHUB_SHA::7}"
+          image="wstxwd007/subtitlehub:${SHA_TAG}"
           raw_index="$(docker buildx imagetools inspect --raw "$image")"
           index_version="$(jq -r '.annotations["org.opencontainers.image.version"] // empty' <<<"$raw_index")"
-          if [[ "$index_version" != "$EXPECTED_VERSION" ]]; then
-            echo "OCI index version mismatch: expected $EXPECTED_VERSION, got $index_version" >&2
+          index_revision="$(jq -r '.annotations["org.opencontainers.image.revision"] // empty' <<<"$raw_index")"
+          if [[ "$index_version" != "$EXPECTED_VERSION" || "$index_revision" != "$GITHUB_SHA" ]]; then
+            echo "OCI index metadata mismatch: expected version=$EXPECTED_VERSION revision=$GITHUB_SHA, got version=$index_version revision=$index_revision" >&2
             exit 1
           fi
 
@@ -160,18 +227,22 @@ jobs:
             fi
             raw_manifest="$(docker buildx imagetools inspect --raw "$image@$platform_digest")"
             manifest_version="$(jq -r '.annotations["org.opencontainers.image.version"] // empty' <<<"$raw_manifest")"
-            if [[ "$manifest_version" != "$EXPECTED_VERSION" ]]; then
-              echo "OCI platform manifest version mismatch: expected $EXPECTED_VERSION, got $manifest_version ($platform_digest)" >&2
+            manifest_revision="$(jq -r '.annotations["org.opencontainers.image.revision"] // empty' <<<"$raw_manifest")"
+            if [[ "$manifest_version" != "$EXPECTED_VERSION" || "$manifest_revision" != "$GITHUB_SHA" ]]; then
+              echo "OCI platform manifest metadata mismatch: expected version=$EXPECTED_VERSION revision=$GITHUB_SHA, got version=$manifest_version revision=$manifest_revision ($platform_digest)" >&2
               exit 1
             fi
           done
 
           docker pull "$image"
           config_version="$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')"
-          if [[ "$config_version" != "$EXPECTED_VERSION" ]]; then
-            echo "Image config label mismatch: expected $EXPECTED_VERSION, got $config_version" >&2
+          config_revision="$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+          if [[ "$config_version" != "$EXPECTED_VERSION" || "$config_revision" != "$GITHUB_SHA" ]]; then
+            echo "Image config metadata mismatch: expected version=$EXPECTED_VERSION revision=$GITHUB_SHA, got version=$config_version revision=$config_revision" >&2
             exit 1
           fi
+          echo "amd64_digest=$amd64_digest" >> "$GITHUB_OUTPUT"
+          echo "arm64_digest=$arm64_digest" >> "$GITHUB_OUTPUT"
           {
             echo "## Multi-platform manifest and version metadata verified"
             echo
@@ -180,53 +251,176 @@ jobs:
             echo "- Platforms: linux/amd64, linux/arm64"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Pull exact architecture images for vulnerability scanning
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        env:
+          AMD64_DIGEST: ${{ steps.manifest.outputs.amd64_digest }}
+          ARM64_DIGEST: ${{ steps.manifest.outputs.arm64_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="wstxwd007/subtitlehub"
+          docker pull --platform linux/amd64 "${image}@${AMD64_DIGEST}"
+          docker tag "${image}@${AMD64_DIGEST}" subtitlehub-scan:amd64
+          docker pull --platform linux/arm64 "${image}@${ARM64_DIGEST}"
+          docker tag "${image}@${ARM64_DIGEST}" subtitlehub-scan:arm64
+
+      - name: Scan linux/amd64 image for HIGH/CRITICAL vulnerabilities
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: subtitlehub-scan:amd64
+          scan-type: image
+          scanners: vuln
+          format: table
+          exit-code: '1'
+          ignore-unfixed: 'false'
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          cache: 'false'
+          timeout: 10m
+
+      - name: Scan linux/arm64 image for HIGH/CRITICAL vulnerabilities
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: subtitlehub-scan:arm64
+          scan-type: image
+          scanners: vuln
+          format: table
+          exit-code: '1'
+          ignore-unfixed: 'false'
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          cache: 'false'
+          timeout: 10m
+
       - name: Smoke-test published container
         if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
         shell: bash
         run: |
           set -euo pipefail
-          image="wstxwd007/subtitlehub:sha-${GITHUB_SHA::7}"
-          data_volume="subtitlehub-smoke-data-${GITHUB_RUN_ID}"
-          container="subtitlehub-smoke-${GITHUB_RUN_ID}"
+          image="wstxwd007/subtitlehub:${{ steps.version.outputs.sha_tag }}"
+          data_volume=""
+          container=""
           cleanup() {
-            docker rm -f "$container" >/dev/null 2>&1 || true
-            docker volume rm -f "$data_volume" >/dev/null 2>&1 || true
+            if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null 2>&1 || true; fi
+            if [[ -n "$data_volume" ]]; then docker volume rm -f "$data_volume" >/dev/null 2>&1 || true; fi
           }
           trap cleanup EXIT
-          docker volume create "$data_volume" >/dev/null
 
-          docker pull "$image"
-          docker run --detach --name "$container" \
-            --publish 127.0.0.1:19036:80 \
-            --env PUID=1000 --env PGID=1000 \
-            --volume "$data_volume:/data" \
-            "$image"
+          for platform in linux/amd64 linux/arm64; do
+            arch="${platform#linux/}"
+            data_volume="subtitlehub-smoke-data-${GITHUB_RUN_ID}-${arch}"
+            container="subtitlehub-smoke-${GITHUB_RUN_ID}-${arch}"
+            docker volume create "$data_volume" >/dev/null
+            docker pull --platform "$platform" "$image"
+            docker run --detach --platform "$platform" --name "$container" \
+              --publish 127.0.0.1:19036:80 \
+              --env PUID=1000 --env PGID=1000 \
+              --volume "$data_volume:/data" \
+              "$image"
 
-          ready=false
-          for attempt in $(seq 1 45); do
-            if curl --fail --silent http://127.0.0.1:19036/healthz >/tmp/subtitlehub-health.json; then
-              ready=true
-              break
-            fi
-            if [[ "$(docker inspect -f '{{.State.Running}}' "$container")" != "true" ]]; then
+            ready=false
+            for attempt in $(seq 1 45); do
+              if curl --fail --silent http://127.0.0.1:19036/healthz >/tmp/subtitlehub-health.json; then
+                ready=true
+                break
+              fi
+              if [[ "$(docker inspect -f '{{.State.Running}}' "$container")" != "true" ]]; then
+                docker logs "$container"
+                exit 1
+              fi
+              sleep 2
+            done
+            if [[ "$ready" != "true" ]]; then
               docker logs "$container"
+              echo "$platform container did not become healthy within 90 seconds" >&2
               exit 1
             fi
-            sleep 2
+            grep -q '"status":"ok"' /tmp/subtitlehub-health.json
+            curl --fail --silent http://127.0.0.1:19036/ | grep -qi '<html'
+            docker rm -f "$container" >/dev/null
+            docker volume rm -f "$data_volume" >/dev/null
+            container=""
+            data_volume=""
+            echo "Published $platform image passed fresh-volume health and Web UI smoke tests."
           done
-          if [[ "$ready" != "true" ]]; then
-            docker logs "$container"
-            echo "Container did not become healthy within 90 seconds" >&2
+          {
+            echo "## Published image smoke tests passed"
+            echo
+            echo "- linux/amd64 and linux/arm64 each started with a fresh /data volume"
+            echo "- /healthz returned status=ok on both architectures"
+            echo "- Web UI returned HTML on both architectures"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Require CI success for the exact source commit
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 80); do
+            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=20")"
+            latest="$(jq -c --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .event == "push")] | sort_by(.created_at, .run_attempt) | last // empty' <<<"$runs")"
+            if [[ -n "$latest" ]]; then
+              status="$(jq -r '.status' <<<"$latest")"
+              conclusion="$(jq -r '.conclusion // empty' <<<"$latest")"
+              if [[ "$status" == "completed" ]]; then
+                if [[ "$conclusion" == "success" ]]; then
+                  echo "CI succeeded for exact source commit $GITHUB_SHA."
+                  exit 0
+                fi
+                if [[ "$conclusion" != "cancelled" ]]; then
+                  echo "CI did not pass for exact source commit $GITHUB_SHA (conclusion=$conclusion)." >&2
+                  exit 1
+                fi
+              fi
+            fi
+            sleep 15
+          done
+          echo "Timed out waiting for a successful CI run for exact source commit $GITHUB_SHA." >&2
+          exit 1
+
+      - name: Promote mutable and release tags after security and runtime gates
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        env:
+          IMAGE: wstxwd007/subtitlehub
+          SHA_TAG: ${{ steps.version.outputs.sha_tag }}
+          PUBLISH_TAGS: ${{ steps.meta.outputs.tags }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_ref="${IMAGE}:${SHA_TAG}"
+          digest="$(docker buildx imagetools inspect "$source_ref" | awk '/^Digest:/ {print $2; exit}')"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Unable to resolve verified source image digest: $digest" >&2
             exit 1
           fi
-          grep -q '"status":"ok"' /tmp/subtitlehub-health.json
-          curl --fail --silent http://127.0.0.1:19036/ | grep -qi '<html'
+          mapfile -t tags <<<"$PUBLISH_TAGS"
+          promote_args=()
+          for tag in "${tags[@]}"; do
+            [[ -z "$tag" || "$tag" == "$source_ref" ]] && continue
+            promote_args+=(--tag "$tag")
+          done
+          if (("${#promote_args[@]}" > 0)); then
+            docker buildx imagetools create "${promote_args[@]}" "${IMAGE}@${digest}"
+          fi
+          for tag in "${tags[@]}"; do
+            [[ -z "$tag" ]] && continue
+            actual="$(docker buildx imagetools inspect "$tag" | awk '/^Digest:/ {print $2; exit}')"
+            if [[ "$actual" != "$digest" ]]; then
+              echo "Promoted tag $tag does not resolve to verified digest $digest (got $actual)" >&2
+              exit 1
+            fi
+          done
           {
-            echo "## Published image smoke test passed"
+            echo "## Verified image tags promoted"
             echo
-            echo "- Container started with a fresh /data volume"
-            echo "- /healthz returned status=ok"
-            echo "- Web UI returned HTML"
+            echo "- Source digest: $digest"
+            echo "- All mutable/release aliases were moved only after vulnerability scans and both architecture smoke tests passed."
+            printf '%s\n' "${tags[@]}" | sed 's/^/- /'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Explain skipped push
