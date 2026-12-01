@@ -66,7 +66,8 @@ type App struct {
 }
 
 type statePersistBatch struct {
-	dirty bool
+	dirty    bool
+	original *model.State
 }
 
 type statePersistBatchKey struct{}
@@ -545,16 +546,21 @@ func (a *App) recordProcessedDownload(ctx context.Context, fileID int64, clientN
 		return errors.New("字幕记录已过期，请重新搜索")
 	}
 	a.mu.Lock()
-	a.state.Downloads = append([]model.DownloadRecord{{
+	defer a.mu.Unlock()
+	next := CloneJSON(a.state)
+	next.Downloads = append([]model.DownloadRecord{{
 		ID: randomHex(8), FileID: fileID, Provider: ref.Provider,
 		ProviderNameSnapshot: ref.ProviderNameSnapshot, ProviderType: ref.ProviderType,
 		Name: file.Name, Score: ref.Score, MatchGrade: ref.MatchGrade, ReleaseFitLevel: ref.ReleaseFitLevel,
 		IdentityFit: ref.IdentityFit, ReleaseFit: ref.ReleaseFit, Client: clientName, CreatedAt: time.Now(),
-	}}, a.state.Downloads...)
-	trimState(&a.state)
-	err := a.persistForContextLocked(ctx)
-	a.mu.Unlock()
-	return err
+	}}, next.Downloads...)
+	trimState(&next)
+	if batch, ok := ctx.Value(statePersistBatchKey{}).(*statePersistBatch); ok {
+		a.state = next
+		batch.dirty = true
+		return nil
+	}
+	return a.persistCandidateLocked(next)
 }
 
 func (a *App) SaveToDownloads(ctx context.Context, fileID int64) (string, error) {
@@ -574,7 +580,12 @@ func (a *App) SaveToDownloads(ctx context.Context, fileID int64) (string, error)
 	if err := atomicWrite(path, file.Content, 0o644); err != nil {
 		return "", err
 	}
-	a.setLastDownloadPath(fileID, path, "")
+	if err := a.setLastDownloadPath(fileID, path, ""); err != nil {
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			a.logger.Warn("DOWNLOAD_ROLLBACK_FAILED", "path", path, "error", removeErr)
+		}
+		return "", fmt.Errorf("保存下载记录失败：%w", err)
+	}
 	if err := a.pruneManagedDownloadsLocked(); err != nil {
 		a.logger.Warn("DOWNLOAD_RETENTION_FAILED", "error", err)
 	}
@@ -744,15 +755,17 @@ func (a *App) scanWithSummary(ctx context.Context, automatic bool, scanIDs ...st
 		ctx = context.Background()
 	}
 	batch := &statePersistBatch{}
+	a.mu.RLock()
+	originalState := CloneJSON(a.state)
+	settings := cloneSettings(a.state.Settings)
+	a.mu.RUnlock()
+	batch.original = &originalState
 	ctx = context.WithValue(ctx, statePersistBatchKey{}, batch)
 	defer func() {
 		if err := a.flushStatePersistBatch(batch); resultErr == nil && err != nil {
 			resultErr = err
 		}
 	}()
-	a.mu.RLock()
-	settings := cloneSettings(a.state.Settings)
-	a.mu.RUnlock()
 	scanID := randomHex(8)
 	if len(scanIDs) > 0 && scanIDs[0] != "" {
 		scanID = scanIDs[0]
@@ -1263,17 +1276,33 @@ func (a *App) finishTaskWithSummary(id, status, message, provider string, score 
 	a.mu.Unlock()
 }
 
-func (a *App) setLastDownloadPath(fileID int64, path, videoPath string) {
+func (a *App) setLastDownloadPath(fileID int64, path, videoPath string) error {
 	a.mu.Lock()
-	for index := range a.state.Downloads {
-		if a.state.Downloads[index].FileID == fileID {
-			a.state.Downloads[index].SavedPath = path
-			a.state.Downloads[index].VideoPath = videoPath
+	defer a.mu.Unlock()
+	next := CloneJSON(a.state)
+	found := false
+	for index := range next.Downloads {
+		if next.Downloads[index].FileID == fileID {
+			next.Downloads[index].SavedPath = path
+			next.Downloads[index].VideoPath = videoPath
+			found = true
 			break
 		}
 	}
-	_ = a.persistLocked()
-	a.mu.Unlock()
+	if !found {
+		return errors.New("下载记录已过期，请重新搜索")
+	}
+	return a.persistCandidateLocked(next)
+}
+
+func (a *App) persistCandidateLocked(next model.State) error {
+	next.UpdatedAt = time.Now()
+	if err := a.saveState(next); err != nil {
+		return err
+	}
+	a.state = next
+	a.stateSaveCount.Add(1)
+	return nil
 }
 
 func (a *App) persistLocked() error {
@@ -1310,8 +1339,16 @@ func (a *App) flushStatePersistBatch(batch *statePersistBatch) error {
 	if !batch.dirty {
 		return nil
 	}
+	if err := a.persistLocked(); err != nil {
+		if batch.original != nil {
+			a.state = *batch.original
+		}
+		batch.dirty = false
+		return err
+	}
 	batch.dirty = false
-	return a.persistLocked()
+	batch.original = nil
+	return nil
 }
 
 func (a *App) scanInterval() int {
