@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wstxwd007/subtitlehub/internal/app"
+	"github.com/wstxwd007/subtitlehub/internal/auth"
 	"github.com/wstxwd007/subtitlehub/internal/webui"
 )
 
@@ -21,6 +22,7 @@ type Server struct {
 	version   string
 	webBundle string
 	logger    *slog.Logger
+	auth      *auth.Manager
 	assets    fs.FS
 	handler   http.Handler
 }
@@ -34,6 +36,10 @@ func New(application *app.App, version string, logger *slog.Logger) *Server {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /api/auth/status", s.authStatus)
+	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
+	mux.HandleFunc("POST /api/auth/password", s.authChangePassword)
 	mux.HandleFunc("GET /api/admin/overview", s.adminOverview)
 	mux.HandleFunc("GET /api/admin/config", s.adminConfig)
 	mux.HandleFunc("PUT /api/admin/config", s.adminUpdateConfig)
@@ -60,6 +66,13 @@ func New(application *app.App, version string, logger *slog.Logger) *Server {
 	mux.HandleFunc("POST /api/admin/providers/{id}/test", s.adminProviderTestOne)
 	mux.HandleFunc("/", s.static)
 	s.handler = s.middleware(mux)
+	return s
+}
+
+func NewWithAuth(application *app.App, version string, logger *slog.Logger, manager *auth.Manager) *Server {
+	s := New(application, version, logger)
+	s.auth = manager
+	s.handler = s.authMiddleware(s.handler)
 	return s
 }
 
