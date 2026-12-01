@@ -9,7 +9,8 @@ publish_tag_ref=false
 
 if [[ "$event" == "push" ]]; then
   if [[ "$ref" == "refs/heads/main" ]]; then
-    publish_latest=true
+    # Main is a development channel; do not move the stable latest alias.
+    publish_latest=false
   elif [[ "$ref" =~ ^refs/tags/v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
     publish_latest=true
     publish_version=true
