@@ -328,7 +328,7 @@ func (p *subHDProvider) friendlyError(operation string, err error) error {
 			message: fmt.Sprintf("%s %s暂时不可用（HTTP %d）", p.name, operation, status), cause: err,
 		}
 	}
-	slog.Warn("SubHD provider request failed", "provider", p.id, "operation", operation, "error", err)
+	slog.Warn("SubHD provider request failed", "provider", p.id, "operation", operation, "error_type", fmt.Sprintf("%T", err))
 	if networkFailure, ok := friendlyNetworkFailure(p.id, p.name, operation, err); ok {
 		return networkFailure
 	}
