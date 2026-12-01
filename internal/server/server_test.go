@@ -732,3 +732,35 @@ func TestMediaBrowserDiagnosticsCorrelateNavigationStateAndRender(t *testing.T) 
 		t.Fatalf("navigation id was not carried through the diagnostic chain (%d):\n%s", count, output)
 	}
 }
+
+
+func TestStaticFallbackOnlyAllowsGetAndHead(t *testing.T) {
+	application, err := app.Open(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+
+	handler := New(application, "test", nil).Handler()
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+		request := httptest.NewRequest(method, "/", nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s / returned %d, want 405", method, response.Code)
+		}
+		if allow := response.Header().Get("Allow"); allow != "GET, HEAD" {
+			t.Errorf("%s / Allow = %q, want GET, HEAD", method, allow)
+		}
+	}
+
+	request := httptest.NewRequest(http.MethodHead, "/", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("HEAD / returned %d, want 200", response.Code)
+	}
+	if response.Body.Len() != 0 {
+		t.Fatalf("HEAD / returned %d bytes, want an empty body", response.Body.Len())
+	}
+}
