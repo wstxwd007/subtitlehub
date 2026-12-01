@@ -547,19 +547,21 @@ func (a *App) recordProcessedDownload(ctx context.Context, fileID int64, clientN
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	next := CloneJSON(a.state)
-	next.Downloads = append([]model.DownloadRecord{{
+	record := model.DownloadRecord{
 		ID: randomHex(8), FileID: fileID, Provider: ref.Provider,
 		ProviderNameSnapshot: ref.ProviderNameSnapshot, ProviderType: ref.ProviderType,
 		Name: file.Name, Score: ref.Score, MatchGrade: ref.MatchGrade, ReleaseFitLevel: ref.ReleaseFitLevel,
 		IdentityFit: ref.IdentityFit, ReleaseFit: ref.ReleaseFit, Client: clientName, CreatedAt: time.Now(),
-	}}, next.Downloads...)
-	trimState(&next)
+	}
 	if batch, ok := ctx.Value(statePersistBatchKey{}).(*statePersistBatch); ok {
-		a.state = next
+		a.state.Downloads = append([]model.DownloadRecord{record}, a.state.Downloads...)
+		trimState(&a.state)
 		batch.dirty = true
 		return nil
 	}
+	next := CloneJSON(a.state)
+	next.Downloads = append([]model.DownloadRecord{record}, next.Downloads...)
+	trimState(&next)
 	return a.persistCandidateLocked(next)
 }
 
