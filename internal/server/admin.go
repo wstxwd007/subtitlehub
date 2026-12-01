@@ -89,7 +89,7 @@ func toSafeConfigResponse(config app.Config) safeConfigResponse {
 	for _, provider := range providers.Custom {
 		custom = append(custom, safeCustomProviderSettings{
 			ID: provider.ID, Name: provider.Name, Type: provider.Type, Enabled: provider.Enabled,
-			BaseURL: provider.BaseURL, MirrorURLs: append([]string{}, provider.MirrorURLs...),
+			BaseURL: app.RedactURLSecrets(provider.BaseURL), MirrorURLs: redactURLList(provider.MirrorURLs),
 			CookieConfigured: provider.Cookie != "", RequestIntervalSeconds: provider.RequestIntervalSeconds,
 			TimeoutSeconds: provider.TimeoutSeconds, CooldownSeconds: provider.CooldownSeconds,
 			TokenConfigured: provider.Token != "", APIKeyConfigured: provider.APIKey != "",
@@ -100,17 +100,17 @@ func toSafeConfigResponse(config app.Config) safeConfigResponse {
 		Settings: settings, ProxyCredentialsConfigured: proxyCredentialsConfigured,
 		Providers: safeProviderSettings{
 			OpenSubtitles: safeOpenSubtitlesSettings{
-				Enabled: providers.OpenSubtitles.Enabled, BaseURL: providers.OpenSubtitles.BaseURL,
+				Enabled: providers.OpenSubtitles.Enabled, BaseURL: app.RedactURLSecrets(providers.OpenSubtitles.BaseURL),
 				APIKeyConfigured: providers.OpenSubtitles.APIKey != "", Username: providers.OpenSubtitles.Username,
 				PasswordConfigured: providers.OpenSubtitles.Password != "",
 			},
 			ASSRT: safeASSRTSettings{
-				Enabled: providers.ASSRT.Enabled, BaseURL: providers.ASSRT.BaseURL,
+				Enabled: providers.ASSRT.Enabled, BaseURL: app.RedactURLSecrets(providers.ASSRT.BaseURL),
 				TokenConfigured: providers.ASSRT.Token != "",
 			},
 			SubHD: safeSubHDSettings{
-				Enabled: providers.SubHD.Enabled, BaseURL: providers.SubHD.BaseURL,
-				MirrorURLs: append([]string{}, providers.SubHD.MirrorURLs...),
+				Enabled: providers.SubHD.Enabled, BaseURL: app.RedactURLSecrets(providers.SubHD.BaseURL),
+				MirrorURLs: redactURLList(providers.SubHD.MirrorURLs),
 				CookieConfigured: providers.SubHD.Cookie != "",
 				RequestIntervalSeconds: providers.SubHD.RequestIntervalSeconds,
 				TimeoutSeconds: providers.SubHD.TimeoutSeconds, CooldownSeconds: providers.SubHD.CooldownSeconds,
@@ -123,6 +123,14 @@ func toSafeConfigResponse(config app.Config) safeConfigResponse {
 }
 
 
+
+func redactURLList(values []string) []string {
+	result := make([]string, len(values))
+	for index, value := range values {
+		result[index] = app.RedactURLSecrets(value)
+	}
+	return result
+}
 
 func (config safeConfigResponse) toAppConfig() app.Config {
 	providers := config.Providers

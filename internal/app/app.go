@@ -232,6 +232,7 @@ func (a *App) UpdateConfiguration(config Config) error {
 	settings := normalizeSettings(config.Settings)
 	settings.ProxyURL = preserveProxyURLCredentials(current.Settings.ProxyURL, settings.ProxyURL)
 	providerSettings := normalizeProviders(config.Providers)
+	providerSettings = preserveProviderURLSecrets(current.Providers, providerSettings)
 	openSubtitlesRemoved := providerIDListed(providerSettings.Removed, "opensubtitles")
 	assrtRemoved := providerIDListed(providerSettings.Removed, "assrt")
 	subhdRemoved := providerIDListed(providerSettings.Removed, "subhd")
@@ -317,6 +318,88 @@ func (a *App) UpdateConfiguration(config Config) error {
 	return nil
 }
 
+
+// RedactURLSecrets removes URL userinfo, sensitive query values, and fragments
+// before provider endpoints are returned to the browser. The original values
+// remain in the durable configuration and are restored on an unchanged update.
+func RedactURLSecrets(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return ""
+	}
+	parsed.User = nil
+	query := parsed.Query()
+	for key := range query {
+		if sensitiveURLQueryKey(key) {
+			query.Set(key, "[REDACTED]")
+		}
+	}
+	parsed.RawQuery = query.Encode()
+	parsed.ForceQuery = false
+	parsed.Fragment = ""
+	return parsed.String()
+}
+
+func sensitiveURLQueryKey(value string) bool {
+	key := strings.ToLower(strings.NewReplacer("-", "_", ".", "_").Replace(strings.TrimSpace(value)))
+	return key == "key" || key == "apikey" || key == "api_key" ||
+		strings.HasSuffix(key, "_key") || strings.Contains(key, "token") ||
+		strings.Contains(key, "auth") || strings.Contains(key, "password") ||
+		strings.Contains(key, "passwd") || strings.Contains(key, "cookie") ||
+		strings.Contains(key, "secret") || strings.Contains(key, "signature") ||
+		strings.HasSuffix(key, "_sig") || strings.Contains(key, "credential")
+}
+
+func preserveProviderURLSecrets(previous, next model.ProviderSettings) model.ProviderSettings {
+	next.OpenSubtitles.BaseURL = preserveURLSecrets(previous.OpenSubtitles.BaseURL, next.OpenSubtitles.BaseURL)
+	next.ASSRT.BaseURL = preserveURLSecrets(previous.ASSRT.BaseURL, next.ASSRT.BaseURL)
+	next.SubHD.BaseURL = preserveURLSecrets(previous.SubHD.BaseURL, next.SubHD.BaseURL)
+	next.SubHD.MirrorURLs = preserveURLListSecrets(previous.SubHD.MirrorURLs, next.SubHD.MirrorURLs)
+
+	previousCustom := make(map[string]model.CustomProviderSettings, len(previous.Custom))
+	for _, provider := range previous.Custom {
+		previousCustom[provider.ID] = provider
+	}
+	for index := range next.Custom {
+		old, ok := previousCustom[next.Custom[index].ID]
+		if !ok {
+			continue
+		}
+		next.Custom[index].BaseURL = preserveURLSecrets(old.BaseURL, next.Custom[index].BaseURL)
+		next.Custom[index].MirrorURLs = preserveURLListSecrets(old.MirrorURLs, next.Custom[index].MirrorURLs)
+	}
+	return next
+}
+
+func preserveURLSecrets(previous, next string) string {
+	if strings.TrimSpace(previous) != "" && RedactURLSecrets(previous) == RedactURLSecrets(next) {
+		return previous
+	}
+	return next
+}
+
+func preserveURLListSecrets(previous, next []string) []string {
+	byRedacted := make(map[string][]string, len(previous))
+	for _, value := range previous {
+		key := RedactURLSecrets(value)
+		if key != "" {
+			byRedacted[key] = append(byRedacted[key], value)
+		}
+	}
+	result := append([]string{}, next...)
+	for index, value := range result {
+		key := RedactURLSecrets(value)
+		if candidates := byRedacted[key]; key != "" && len(candidates) > 0 {
+			result[index] = candidates[0]
+			byRedacted[key] = candidates[1:]
+		}
+	}
+	return result
+}
 
 func preserveProxyURLCredentials(previous, next string) string {
 	if strings.TrimSpace(next) == "" {
