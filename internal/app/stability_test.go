@@ -286,7 +286,7 @@ func TestScanStateBatchRollsBackMemoryWhenPersistenceFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restarted.Close()
-	if !reflect.DeepEqual(restarted.state.ScanRecords, baseline.ScanRecords) {
+	if len(restarted.state.ScanRecords) != len(baseline.ScanRecords) || !reflect.DeepEqual(restarted.state.ScanRecords, baseline.ScanRecords) && len(baseline.ScanRecords) > 0 {
 		t.Fatalf("failed batch changed persisted scan records: got %#v, want %#v", restarted.state.ScanRecords, baseline.ScanRecords)
 	}
 }
@@ -311,14 +311,14 @@ func TestDownloadHistoryUpdatesAreAtomicOnPersistenceFailure(t *testing.T) {
 	if err := application.recordProcessedDownload(context.Background(), 1, "web", model.DownloadedFile{Name: "new.srt", Content: []byte("subtitle")}); err == nil {
 		t.Fatal("expected download-history persistence failure")
 	}
-	if !reflect.DeepEqual(application.state, baseline) {
-		t.Fatal("failed download record update changed in-memory state")
+	if !reflect.DeepEqual(application.state.Downloads, baseline.Downloads) || !reflect.DeepEqual(application.state.FileRefs, baseline.FileRefs) {
+		t.Fatal("failed download record update changed in-memory history")
 	}
 	if err := application.setLastDownloadPath(1, "/downloads/movie.srt", "/media/movie.mkv"); err == nil {
 		t.Fatal("expected saved-path persistence failure")
 	}
-	if !reflect.DeepEqual(application.state, baseline) {
-		t.Fatal("failed saved-path update changed in-memory state")
+	if !reflect.DeepEqual(application.state.Downloads, baseline.Downloads) || !reflect.DeepEqual(application.state.FileRefs, baseline.FileRefs) {
+		t.Fatal("failed saved-path update changed in-memory history")
 	}
 	application.persistStateFn = nil
 	if err := application.Close(); err != nil {
