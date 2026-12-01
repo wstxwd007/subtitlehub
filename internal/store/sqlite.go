@@ -6,6 +6,7 @@ package store
 
 typedef struct sqlite3 sqlite3;
 typedef struct sqlite3_stmt sqlite3_stmt;
+typedef struct sqlite3_backup sqlite3_backup;
 
 int sqlite3_open_v2(const char*, sqlite3**, int, const char*);
 int sqlite3_close(sqlite3*);
@@ -17,6 +18,9 @@ int sqlite3_bind_text(sqlite3_stmt*, int, const char*, int, void (*)(void*));
 int sqlite3_step(sqlite3_stmt*);
 const unsigned char *sqlite3_column_text(sqlite3_stmt*, int);
 int sqlite3_finalize(sqlite3_stmt*);
+sqlite3_backup *sqlite3_backup_init(sqlite3*, const char*, sqlite3*, const char*);
+int sqlite3_backup_step(sqlite3_backup*, int);
+int sqlite3_backup_finish(sqlite3_backup*);
 
 static int sh_sqlite_bind_text(sqlite3_stmt *stmt, int index, const char *value, int length) {
     return sqlite3_bind_text(stmt, index, value, length, (void (*)(void*))-1);
@@ -31,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/wstxwd007/subtitlehub/internal/model"
@@ -40,6 +45,8 @@ const (
 	sqliteOK            = 0
 	sqliteRow           = 100
 	sqliteDone          = 101
+	sqliteBusy          = 5
+	sqliteLocked        = 6
 	sqliteOpenReadWrite = 0x00000002
 	sqliteOpenCreate    = 0x00000004
 )
@@ -176,3 +183,110 @@ func (s *Store) Close() error {
 	}
 	return nil
 }
+
+// BackupTo writes a consistent SQLite snapshot using the Online Backup API.
+// The destination must not already exist; backups are created with mode 0600.
+func (s *Store) BackupTo(destination string) (err error) {
+	if destination == "" {
+		return errors.New("backup destination is required")
+	}
+	absolute, err := filepath.Abs(destination)
+	if err != nil {
+		return fmt.Errorf("resolve backup destination: %w", err)
+	}
+	if _, statErr := os.Lstat(absolute); statErr == nil {
+		return fmt.Errorf("backup destination already exists")
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("inspect backup destination: %w", statErr)
+	}
+	if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
+		return fmt.Errorf("create backup directory: %w", err)
+	}
+	file, err := os.OpenFile(absolute, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create backup file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(absolute)
+		return fmt.Errorf("close backup file: %w", err)
+	}
+	if err := os.Chmod(absolute, 0o600); err != nil {
+		_ = os.Remove(absolute)
+		return fmt.Errorf("secure backup file permissions: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(absolute)
+			_ = os.Remove(absolute + "-journal")
+			_ = os.Remove(absolute + "-wal")
+			_ = os.Remove(absolute + "-shm")
+		}
+	}()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return errors.New("cannot back up a closed sqlite store")
+	}
+
+	cPath := C.CString(absolute)
+	defer C.free(unsafe.Pointer(cPath))
+	var destinationDB *C.sqlite3
+	if rc := C.sqlite3_open_v2(cPath, &destinationDB, sqliteOpenReadWrite, nil); rc != sqliteOK {
+		message := "unknown sqlite error"
+		if destinationDB != nil {
+			message = C.GoString(C.sqlite3_errmsg(destinationDB))
+			_ = C.sqlite3_close(destinationDB)
+		}
+		return fmt.Errorf("open backup database: %s", message)
+	}
+	defer func() {
+		if destinationDB != nil {
+			_ = C.sqlite3_close(destinationDB)
+		}
+	}()
+
+	mainName := C.CString("main")
+	defer C.free(unsafe.Pointer(mainName))
+	backup := C.sqlite3_backup_init(destinationDB, mainName, s.db, mainName)
+	if backup == nil {
+		return fmt.Errorf("initialize sqlite backup: %s", C.GoString(C.sqlite3_errmsg(destinationDB)))
+	}
+
+	var backupErr error
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rc := int(C.sqlite3_backup_step(backup, 128))
+		switch rc {
+		case sqliteDone:
+			// All source pages have been copied.
+			goto finishBackup
+		case sqliteOK:
+			deadline = time.Now().Add(5 * time.Second)
+		case sqliteBusy, sqliteLocked:
+			if time.Now().After(deadline) {
+				backupErr = fmt.Errorf("sqlite backup remained busy: %s", C.GoString(C.sqlite3_errmsg(destinationDB)))
+				goto finishBackup
+			}
+			time.Sleep(10 * time.Millisecond)
+		default:
+			backupErr = fmt.Errorf("copy sqlite backup pages: %s", C.GoString(C.sqlite3_errmsg(destinationDB)))
+			goto finishBackup
+		}
+	}
+
+finishBackup:
+	finishRC := int(C.sqlite3_backup_finish(backup))
+	if backupErr != nil {
+		return backupErr
+	}
+	if finishRC != sqliteOK {
+		return fmt.Errorf("finish sqlite backup: %s", C.GoString(C.sqlite3_errmsg(destinationDB)))
+	}
+	if rc := int(C.sqlite3_close(destinationDB)); rc != sqliteOK {
+		return fmt.Errorf("close backup database: code %d", rc)
+	}
+	destinationDB = nil
+	return nil
+}
+
