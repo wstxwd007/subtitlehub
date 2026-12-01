@@ -8,6 +8,7 @@
 
 - 推送应用源码到 `main`：构建 `linux/amd64` 和 `linux/arm64`，凭据已配置时推送 `main`、SHA 与 `latest` 标签；仅修改 Markdown 文档或 `docs/` 不会触发镜像构建。
 - 推送稳定版本标签 `vX.Y.Z`：构建并推送精确版本、次版本与 `latest`；推送预发布 `v*` 标签（例如 `v0.2.25-rc1`）只发布精确 tag，不移动 `latest`、不创建稳定 semver 别名或 GitHub Release。
+- 推送 `candidate-<完整 40 位 commit SHA>`：只发布与该 commit 绑定的 candidate tag、完整 SHA 镜像标签和 candidate 版本标签；工作流拒绝不匹配的 SHA 或已存在的 candidate tag，避免覆盖。Candidate 不移动 `latest`、不创建稳定 semver 别名或 GitHub Release。需要重新验证已存在的 candidate 时，使用手动工作流验证 SHA 镜像，不要重用 candidate tag。
 - 可从 GitHub Actions 页面手动运行；手动运行只发布所选分支标签（若适用）与完整 SHA 标签，不发布 `latest`、稳定版本标签或 candidate tag，也不会自动创建 GitHub Release。正式版本发布必须推送 `vX.Y.Z` tag。
 
 Dockerfile 自身执行前端检查/测试、Go 测试和 `go vet`，发布工作流不会绕过这些门禁。构建使用 GitHub Actions BuildKit 缓存，并为镜像生成 SBOM 与 provenance。
