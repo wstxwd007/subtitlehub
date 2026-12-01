@@ -42,7 +42,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             version="${GITHUB_REF_NAME#v}"
           elif [[ "${GITHUB_REF}" == refs/tags/candidate-* ]]; then
-            version="0.2.24-candidate.${GITHUB_SHA::7}"
+            version="0.2.24-candidate.${GITHUB_SHA}"
           else
             version="0.2.24-dev.${GITHUB_SHA::7}"
           fi
@@ -61,11 +61,33 @@ jobs:
           username: ${{ env.DOCKERHUB_USERNAME }}
           password: ${{ env.DOCKERHUB_TOKEN }}
 
+      - name: Enforce immutable candidate tag
+        if: ${{ startsWith(github.ref, 'refs/tags/candidate-') && env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        env:
+          IMAGE: wstxwd007/subtitlehub
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="candidate-${GITHUB_SHA}"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            echo "Candidate tag must be exactly $expected for this source commit" >&2
+            exit 1
+          fi
+          if inspect="$(docker buildx imagetools inspect "${IMAGE}:${GITHUB_REF_NAME}" 2>&1)"; then
+            echo "Candidate tag already exists; refusing to overwrite immutable tag ${GITHUB_REF_NAME}" >&2
+            exit 1
+          elif ! grep -Eqi 'manifest unknown|no such manifest|not found|404' <<<"$inspect"; then
+            echo "$inspect" >&2
+            echo "Unable to prove candidate tag is absent; failing closed" >&2
+            exit 1
+          fi
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         env:
           DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
+          DOCKER_METADATA_SHORT_SHA_LENGTH: 40
         with:
           images: wstxwd007/subtitlehub
           tags: |
@@ -144,7 +166,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="wstxwd007/subtitlehub:sha-${GITHUB_SHA::7}"
+          image="wstxwd007/subtitlehub:sha-${GITHUB_SHA}"
           raw_index="$(docker buildx imagetools inspect --raw "$image")"
           index_version="$(jq -r '.annotations["org.opencontainers.image.version"] // empty' <<<"$raw_index")"
           if [[ "$index_version" != "$EXPECTED_VERSION" ]]; then
