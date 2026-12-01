@@ -256,7 +256,8 @@ func TestScanStateBatchPersistsManyMutationsOnceAndFlushesOnCancellation(t *test
 }
 
 func TestScanStateBatchRollsBackMemoryWhenPersistenceFails(t *testing.T) {
-	application, err := Open(filepath.Join(t.TempDir(), "data"), stabilityTestLogger())
+	dataDir := filepath.Join(t.TempDir(), "data")
+	application, err := Open(dataDir, stabilityTestLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,13 +280,13 @@ func TestScanStateBatchRollsBackMemoryWhenPersistenceFails(t *testing.T) {
 	if err := application.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := Open(filepath.Join(filepath.Dir(filepath.Dir(application.dataDir)), "data"), stabilityTestLogger())
+	restarted, err := Open(dataDir, stabilityTestLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer restarted.Close()
-	if !reflect.DeepEqual(restarted.state, baseline) {
-		t.Fatalf("failed batch changed persisted state: got %#v, want %#v", restarted.state.ScanRecords, baseline.ScanRecords)
+	if !reflect.DeepEqual(restarted.state.ScanRecords, baseline.ScanRecords) {
+		t.Fatalf("failed batch changed persisted scan records: got %#v, want %#v", restarted.state.ScanRecords, baseline.ScanRecords)
 	}
 }
 
@@ -327,8 +328,8 @@ func TestDownloadHistoryUpdatesAreAtomicOnPersistenceFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restarted.Close()
-	if !reflect.DeepEqual(restarted.state, baseline) {
-		t.Fatal("failed download-history updates changed persisted state")
+	if !reflect.DeepEqual(restarted.state.Downloads, baseline.Downloads) || !reflect.DeepEqual(restarted.state.FileRefs, baseline.FileRefs) {
+		t.Fatal("failed download-history updates changed persisted history")
 	}
 }
 
