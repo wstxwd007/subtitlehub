@@ -339,10 +339,12 @@ finishRestore:
 	if err != nil { return err }
 	if err := file.Sync(); err != nil { file.Close(); return err }
 	if err := file.Close(); err != nil { return err }
-	if err := os.Rename(tmpPath,current); err != nil { return fmt.Errorf("atomically replace sqlite database: %w",err) }
 	for _, sidecar := range []string{current+"-wal",current+"-shm",current+"-journal"} {
-		if err := os.Remove(sidecar); err != nil && !os.IsNotExist(err) { return fmt.Errorf("remove stale sqlite sidecar: %w",err) }
+		if _, err := os.Lstat(sidecar); err == nil {
+			return fmt.Errorf("stale SQLite sidecar exists; refusing restore until database is cleanly closed: %s", filepath.Base(sidecar))
+		} else if !os.IsNotExist(err) { return fmt.Errorf("inspect SQLite sidecar: %w",err) }
 	}
+	if err := os.Rename(tmpPath,current); err != nil { return fmt.Errorf("atomically replace sqlite database: %w",err) }
 	dir, err := os.Open(filepath.Dir(current))
 	if err != nil { return err }
 	defer dir.Close()

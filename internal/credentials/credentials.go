@@ -77,8 +77,21 @@ func (m *Manager) addKey() error {
 }
 
 func (m *Manager) Rotate() error {
+	previous := keyring{Version:m.ring.Version, Current:m.ring.Current, Keys:make(map[string]string,len(m.ring.Keys))}
+	for id, key := range m.ring.Keys { previous.Keys[id] = key }
 	if err := m.addKey(); err != nil { return err }
-	if err := m.persist(); err != nil { return err }
+	if err := m.persist(); err != nil {
+		// A directory fsync can fail after rename. Reload the on-disk keyring
+		// before deciding which version is authoritative; never leave memory
+		// using a key that is absent from the durable keyring.
+		data, readErr := os.ReadFile(m.path)
+		var durable keyring
+		if readErr == nil && json.Unmarshal(data,&durable) == nil && durable.Current != "" {
+			if _, ok := durable.Keys[durable.Current]; ok { m.ring = durable; return err }
+		}
+		m.ring = previous
+		return err
+	}
 	return nil
 }
 

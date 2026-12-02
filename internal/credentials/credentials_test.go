@@ -1,6 +1,7 @@
 package credentials
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -39,4 +40,13 @@ func TestRotationRetainsOldKeyUntilDatabaseCommitCanBeConfirmed(t *testing.T) {
 	opened,err:=manager.OpenSettings(oldCipher);if err!=nil||opened.ASSRT.Token!="before-rotation"{t.Fatalf("old key not retained during rotation: %#v %v",opened,err)}
 	newCipher,err:=manager.Seal(original);if err!=nil{t.Fatal(err)}
 	opened,err=manager.OpenSettings(newCipher);if err!=nil||opened.ASSRT.Token!="before-rotation"{t.Fatalf("new key did not decrypt: %#v %v",opened,err)}
+}
+
+func TestRotationPersistenceFailureKeepsPreviousInMemoryKey(t *testing.T) {
+	root:=t.TempDir()
+	blocked:=root+"/not-a-directory"
+	if err:=os.WriteFile(blocked,[]byte("x"),0o600);err!=nil{t.Fatal(err)}
+	manager:=&Manager{path:blocked+"/keys.json",ring:keyring{Version:1,Current:"old",Keys:map[string]string{"old":base64.RawStdEncoding.EncodeToString(make([]byte,32))}}}
+	if err:=manager.Rotate();err==nil{t.Fatal("rotation unexpectedly persisted through a non-directory parent")}
+	if manager.CurrentKeyID()!="old"{t.Fatalf("failed keyring persistence left an unpersisted key active: %q",manager.CurrentKeyID())}
 }
