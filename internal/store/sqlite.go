@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -42,6 +43,7 @@ import (
 )
 
 const (
+	sqliteOpenReadOnly  = 0x00000001
 	sqliteOK            = 0
 	sqliteRow           = 100
 	sqliteDone          = 101
@@ -54,6 +56,7 @@ const (
 type Store struct {
 	mu sync.Mutex
 	db *C.sqlite3
+	path string
 }
 
 func Open(path string) (*Store, error) {
@@ -70,7 +73,7 @@ func Open(path string) (*Store, error) {
 		}
 		return nil, fmt.Errorf("open sqlite database: code %d", int(rc))
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, path: path}
 	for _, statement := range []string{
 		"PRAGMA journal_mode=WAL;",
 		"PRAGMA synchronous=NORMAL;",
@@ -186,6 +189,129 @@ func (s *Store) Close() error {
 
 // BackupTo writes a consistent SQLite snapshot using the Online Backup API.
 // The destination must not already exist; backups are created with mode 0600.
+
+func (s *Store) RestoreFromBackup(source string) error {
+	if strings.TrimSpace(source) == "" {
+		return errors.New("restore source is required")
+	}
+	absolute, err := filepath.Abs(source)
+	if err != nil {
+		return fmt.Errorf("resolve restore source: %w", err)
+	}
+	current, err := filepath.Abs(s.path)
+	if err != nil {
+		return fmt.Errorf("resolve active database path: %w", err)
+	}
+	if absolute == current {
+		return errors.New("restore source must differ from the active database")
+	}
+	info, err := os.Stat(absolute)
+	if err != nil {
+		return fmt.Errorf("inspect restore source: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("restore source must be a private regular file (0600 or stricter)")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return errors.New("cannot restore a closed sqlite store")
+	}
+
+	cPath := C.CString(absolute)
+	defer C.free(unsafe.Pointer(cPath))
+	var sourceDB *C.sqlite3
+	if rc := C.sqlite3_open_v2(cPath, &sourceDB, sqliteOpenReadOnly, nil); rc != sqliteOK {
+		if sourceDB != nil {
+			_ = C.sqlite3_close(sourceDB)
+		}
+		return fmt.Errorf("open restore source: sqlite code %d", int(rc))
+	}
+	defer C.sqlite3_close(sourceDB)
+
+	// Validate the backup before touching the live database.
+	var integrity *C.sqlite3_stmt
+	checkSQL := C.CString("PRAGMA integrity_check")
+	defer C.free(unsafe.Pointer(checkSQL))
+	if rc := C.sqlite3_prepare_v2(sourceDB, checkSQL, -1, &integrity, nil); rc != sqliteOK {
+		return errors.New("prepare restore integrity check failed")
+	}
+	rc := int(C.sqlite3_step(integrity))
+	integrityText := ""
+	if rc == sqliteRow {
+		if value := C.sqlite3_column_text(integrity, 0); value != nil {
+			integrityText = C.GoString((*C.char)(unsafe.Pointer(value)))
+		}
+	}
+	C.sqlite3_finalize(integrity)
+	if rc != sqliteRow || integrityText != "ok" {
+		return fmt.Errorf("restore source failed SQLite integrity check: %s", integrityText)
+	}
+
+	var stateStmt *C.sqlite3_stmt
+	stateSQL := C.CString("SELECT data FROM app_state WHERE id = 1")
+	defer C.free(unsafe.Pointer(stateSQL))
+	if rc := C.sqlite3_prepare_v2(sourceDB, stateSQL, -1, &stateStmt, nil); rc != sqliteOK {
+		return errors.New("restore source has no compatible application state table")
+	}
+	stateRC := int(C.sqlite3_step(stateStmt))
+	if stateRC != sqliteRow {
+		C.sqlite3_finalize(stateStmt)
+		return errors.New("restore source does not contain an application state row")
+	}
+	value := C.sqlite3_column_text(stateStmt, 0)
+	if value == nil {
+		C.sqlite3_finalize(stateStmt)
+		return errors.New("restore source contains null application state")
+	}
+	var state model.State
+	decodeErr := json.Unmarshal([]byte(C.GoString((*C.char)(unsafe.Pointer(value)))), &state)
+	C.sqlite3_finalize(stateStmt)
+	if decodeErr != nil {
+		return fmt.Errorf("decode restore state: %w", decodeErr)
+	}
+	if state.Version < 0 || state.Version > model.StateVersion {
+		return fmt.Errorf("unsupported restore state version %d", state.Version)
+	}
+
+	mainName := C.CString("main")
+	defer C.free(unsafe.Pointer(mainName))
+	backup := C.sqlite3_backup_init(s.db, mainName, sourceDB, mainName)
+	if backup == nil {
+		return fmt.Errorf("initialize sqlite restore: %s", C.GoString(C.sqlite3_errmsg(s.db)))
+	}
+	var restoreErr error
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		stepRC := int(C.sqlite3_backup_step(backup, 128))
+		switch stepRC {
+		case sqliteDone:
+			goto finishRestore
+		case sqliteOK:
+			deadline = time.Now().Add(5 * time.Second)
+		case sqliteBusy, sqliteLocked:
+			if time.Now().After(deadline) {
+				restoreErr = errors.New("sqlite restore remained busy")
+				goto finishRestore
+			}
+			time.Sleep(10 * time.Millisecond)
+		default:
+			restoreErr = fmt.Errorf("copy sqlite restore pages: %s", C.GoString(C.sqlite3_errmsg(s.db)))
+			goto finishRestore
+		}
+	}
+finishRestore:
+	finishRC := int(C.sqlite3_backup_finish(backup))
+	if restoreErr != nil {
+		return restoreErr
+	}
+	if finishRC != sqliteOK {
+		return fmt.Errorf("finish sqlite restore: %s", C.GoString(C.sqlite3_errmsg(s.db)))
+	}
+	return nil
+}
+
 func (s *Store) BackupTo(destination string) (err error) {
 	if destination == "" {
 		return errors.New("backup destination is required")

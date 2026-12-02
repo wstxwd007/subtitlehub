@@ -31,6 +31,16 @@ func TestBackupToIncludesCommittedWALStateAndUsesPrivatePermissions(t *testing.T
 		t.Fatal(err)
 	}
 
+	// The committed transaction must still be present in WAL before backup;
+	// this proves the backup does not depend on a prior checkpoint.
+	walInfo, err := os.Stat(databasePath + "-wal")
+	if err != nil {
+		t.Fatalf("expected live WAL file before backup: %v", err)
+	}
+	if walInfo.Size() == 0 {
+		t.Fatal("expected committed state to remain in a non-empty WAL")
+	}
+
 	backupPath := filepath.Join(root, "backups", "state.db")
 	if err := store.BackupTo(backupPath); err != nil {
 		t.Fatalf("create online backup: %v", err)
@@ -99,5 +109,57 @@ func TestBackupToRemovesPartialFileWhenStoreIsClosed(t *testing.T) {
 	}
 	if _, err := os.Lstat(backupPath); !os.IsNotExist(err) {
 		t.Fatalf("failed backup left a partial file: %v", err)
+	}
+}
+
+func TestRestoreFromBackupRestoresLiveStoreWithoutReopeningProcess(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "active.db")
+	active, err := Open(databasePath)
+	if err != nil { t.Fatal(err) }
+	defer active.Close()
+
+	original := model.State{Version:model.StateVersion, Settings:model.Settings{SubtitleLanguageTag:"zh-CN", ScanIntervalMinutes:30}}
+	if err := active.Save(original); err != nil { t.Fatal(err) }
+	backupPath := filepath.Join(root, "backup.db")
+	if err := active.BackupTo(backupPath); err != nil { t.Fatal(err) }
+
+	changed := model.State{Version:model.StateVersion, Settings:model.Settings{SubtitleLanguageTag:"en-US", ScanIntervalMinutes:90}}
+	if err := active.Save(changed); err != nil { t.Fatal(err) }
+	if err := active.RestoreFromBackup(backupPath); err != nil { t.Fatalf("restore backup: %v", err) }
+	got, found, err := active.Load()
+	if err != nil { t.Fatal(err) }
+	if !found || !reflect.DeepEqual(got, original) {
+		t.Fatalf("restored state mismatch: found=%v got=%#v want=%#v", found, got, original)
+	}
+	// The same open Store remains usable after restore; a subsequent write
+	// must target the restored live database, not an orphaned old file.
+	changed.Settings.SubtitleLanguageTag = "ja-JP"
+	if err := active.Save(changed); err != nil { t.Fatalf("write after restore: %v", err) }
+	got, found, err = active.Load()
+	if err != nil || !found || got.Settings.SubtitleLanguageTag != "ja-JP" {
+		t.Fatalf("live store unusable after restore: found=%v state=%#v err=%v", found, got, err)
+	}
+}
+
+func TestRestoreFromBackupRejectsCorruptAndInsecureSourcesWithoutChangingLiveState(t *testing.T) {
+	root := t.TempDir()
+	active, err := Open(filepath.Join(root, "active.db"))
+	if err != nil { t.Fatal(err) }
+	defer active.Close()
+	original := model.State{Version:model.StateVersion, Settings:model.Settings{SubtitleLanguageTag:"zh-CN"}}
+	if err := active.Save(original); err != nil { t.Fatal(err) }
+
+	corrupt := filepath.Join(root, "corrupt.db")
+	if err := os.WriteFile(corrupt, []byte("not a sqlite database"), 0o600); err != nil { t.Fatal(err) }
+	if err := active.RestoreFromBackup(corrupt); err == nil { t.Fatal("corrupt backup was accepted") }
+
+	insecure := filepath.Join(root, "insecure.db")
+	if err := os.WriteFile(insecure, []byte("not used"), 0o644); err != nil { t.Fatal(err) }
+	if err := active.RestoreFromBackup(insecure); err == nil { t.Fatal("insecure backup permissions were accepted") }
+
+	got, found, err := active.Load()
+	if err != nil || !found || !reflect.DeepEqual(got, original) {
+		t.Fatalf("failed restore changed live state: found=%v got=%#v err=%v", found, got, err)
 	}
 }
