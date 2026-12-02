@@ -16,6 +16,8 @@ import (
 
  "github.com/wstxwd007/subtitlehub/internal/app"
  "github.com/wstxwd007/subtitlehub/internal/auth"
+	"github.com/wstxwd007/subtitlehub/internal/credentials"
+	"github.com/wstxwd007/subtitlehub/internal/store"
  "github.com/wstxwd007/subtitlehub/internal/server"
  "golang.org/x/term"
 )
@@ -59,7 +61,16 @@ func runAdminCommand(args []string) error {
  if len(args)<1{return errors.New("usage: subtitlehub admin <init|reset-password> [--data-dir /data]")}
  operation:=args[0]
  dataDir:=env("SUBTITLEHUB_DATA_DIR","/data")
- for i:=1;i<len(args);i++{if args[i]=="--data-dir"&&i+1<len(args){dataDir=args[i+1];i++}else{return fmt.Errorf("unknown admin argument %q",args[i])}}
+ backupPath:=""
+ for i:=1;i<len(args);i++{
+  if args[i]=="--data-dir"&&i+1<len(args){dataDir=args[i+1];i++}else if args[i]=="--backup"&&i+1<len(args){backupPath=args[i+1];i++}else{return fmt.Errorf("unknown admin argument %q",args[i])}
+ }
+ if operation=="restore" {
+  if backupPath=="" { return errors.New("usage: subtitlehub admin restore --backup /data/backups/state.db [--data-dir /data]") }
+  if err:=credentials.ValidateBackupKeyVersions(backupPath+".manifest.json",filepath.Join(dataDir,"provider-keys.json"));err!=nil{return fmt.Errorf("backup key-version validation failed; refusing restore: %w",err)}
+  return store.RestoreDatabase(filepath.Join(dataDir,"subtitlehub.db"),backupPath)
+ }
+ if backupPath!="" { return errors.New("--backup is only valid with admin restore") }
  if !term.IsTerminal(int(os.Stdin.Fd())){return errors.New("administrator password input requires an interactive local terminal")}
  statePath:=filepath.Join(dataDir,"admin-auth.json")
  manager,err:=auth.Open(statePath)

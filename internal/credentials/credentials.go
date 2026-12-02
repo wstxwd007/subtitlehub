@@ -211,3 +211,25 @@ func ContainsPlaintext(settings model.ProviderSettings) bool {
 	}
 	return false
 }
+
+func ValidateBackupKeyVersions(manifestPath, keyringPath string) error {
+	data, err := os.ReadFile(manifestPath)
+	if err != nil { return fmt.Errorf("read backup manifest: %w", err) }
+	var manifest struct {
+		FormatVersion int `json:"format_version"`
+		RequiredKeyIDs []string `json:"required_key_ids"`
+		PlaintextCredentials bool `json:"plaintext_credentials"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil { return fmt.Errorf("decode backup manifest: %w", err) }
+	if manifest.FormatVersion != 1 { return errors.New("unsupported backup manifest version") }
+	if manifest.PlaintextCredentials && len(manifest.RequiredKeyIDs) != 0 {
+		return errors.New("backup manifest has inconsistent plaintext and key-version metadata")
+	}
+	if len(manifest.RequiredKeyIDs) == 0 { return nil }
+	manager, err := Open(keyringPath, true)
+	if err != nil { return err }
+	for _, id := range manifest.RequiredKeyIDs {
+		if _, ok := manager.ring.Keys[id]; !ok { return fmt.Errorf("backup requires unavailable provider key version %q", id) }
+	}
+	return nil
+}

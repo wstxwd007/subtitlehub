@@ -454,3 +454,8 @@ finishBackup:
 	return nil
 }
 
+
+func RestoreDatabase(databasePath, backupPath string) error {
+	closed := &Store{path: databasePath}
+	return closed.RestoreFromBackup(backupPath)
+}
