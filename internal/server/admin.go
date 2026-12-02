@@ -206,6 +206,10 @@ func (s *Server) adminUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, err)
 		return
 	}
+	if providerURLsContainCredentials(request.Providers) {
+		writeAPIError(w,http.StatusBadRequest,errors.New("Provider URL credentials must use the dedicated credential interface"))
+		return
+	}
 	if err := s.app.UpdateConfiguration(request.toAppConfig()); err != nil {
 		writeAPIError(w, http.StatusBadRequest, err)
 		return
@@ -455,4 +459,15 @@ func (s *Server) adminProviderTestOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAPI(w, http.StatusOK, status)
+}
+
+func providerURLsContainCredentials(providers safeProviderSettings) bool {
+	values:=[]string{providers.OpenSubtitles.BaseURL,providers.ASSRT.BaseURL,providers.SubHD.BaseURL}
+	values=append(values,providers.SubHD.MirrorURLs...)
+	for _,provider:=range providers.Custom{
+		values=append(values,provider.BaseURL)
+		values=append(values,provider.MirrorURLs...)
+	}
+	for _,value:=range values{if app.URLContainsCredentials(value){return true}}
+	return false
 }

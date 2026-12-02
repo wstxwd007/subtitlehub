@@ -405,6 +405,8 @@ func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clear
 			// A protocol change invalidates every credential from the previous
 			// provider type. Do not trust secret fields echoed by a stale or
 			// full-configuration client when the type changes.
+			providerSettings.Custom[index].BaseURL = RedactURLSecrets(providerSettings.Custom[index].BaseURL)
+			for mirrorIndex := range providerSettings.Custom[index].MirrorURLs { providerSettings.Custom[index].MirrorURLs[mirrorIndex] = RedactURLSecrets(providerSettings.Custom[index].MirrorURLs[mirrorIndex]) }
 			providerSettings.Custom[index].Cookie = ""
 			providerSettings.Custom[index].Token = ""
 			providerSettings.Custom[index].APIKey = ""
@@ -478,6 +480,16 @@ func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clear
 // RedactURLSecrets removes URL userinfo, sensitive query values, and fragments
 // before provider endpoints are returned to the browser. The original values
 // remain in the durable configuration and are restored on an unchanged update.
+func URLContainsCredentials(value string) bool {
+	value=strings.TrimSpace(value)
+	if value=="" { return false }
+	parsed,err:=url.Parse(value)
+	if err!=nil { return true }
+	if parsed.User!=nil { return true }
+	for key:=range parsed.Query(){if sensitiveURLQueryKey(key){return true}}
+	return false
+}
+
 func RedactURLSecrets(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -522,7 +534,7 @@ func preserveProviderURLSecrets(previous, next model.ProviderSettings) model.Pro
 	}
 	for index := range next.Custom {
 		old, ok := previousCustom[next.Custom[index].ID]
-		if !ok {
+		if !ok || old.Type != next.Custom[index].Type {
 			continue
 		}
 		next.Custom[index].BaseURL = preserveURLSecrets(old.BaseURL, next.Custom[index].BaseURL)
