@@ -1,15 +1,17 @@
 package app
 
 import (
- "errors"
- "io"
- "log/slog"
- "testing"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
 	"github.com/wstxwd007/subtitlehub/internal/model"
-
- "github.com/wstxwd007/subtitlehub/internal/model"
 )
-
 func TestProviderCredentialReplaceClearAndCustom(t *testing.T){
  application,err:=Open(t.TempDir(),slog.New(slog.NewTextHandler(io.Discard,nil)));if err!=nil{t.Fatal(err)};defer application.Close()
  if err:=application.UpdateProviderCredential("assrt","token","replace","assrt-secret-canary");err!=nil{t.Fatal(err)}
