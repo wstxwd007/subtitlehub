@@ -29,7 +29,7 @@ func TestProviderCredentialReplaceClearAndCustom(t *testing.T){
  config.Providers.Custom[0].BaseURL="https://api.assrt.net"
  if err:=application.UpdateConfiguration(config);err!=nil{t.Fatal(err)}
  custom:=application.Configuration().Providers.Custom[0]
- if custom.APIKey!=""||custom.Password!=""||custom.Token!=""{t.Fatalf("type change retained incompatible credentials: %+v",custom)}
+ if custom.APIKey!=""||custom.Password!=""||custom.Token!=""||custom.Username!=""{t.Fatalf("type change retained incompatible credentials: %+v",custom)}
 }
 
 func TestProviderCredentialRejectsMaskedAndInvalidValues(t *testing.T){

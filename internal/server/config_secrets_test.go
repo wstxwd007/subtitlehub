@@ -27,6 +27,7 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 	config.Providers.ASSRT.BaseURL = "https://assrt.example.test/api?access_token=assrt-url-token-canary"
 	config.Providers.SubHD.BaseURL = "https://subhd.example.test?cookie=subhd-url-cookie-canary"
 	config.Providers.SubHD.MirrorURLs = []string{"https://mirror.example.test?auth=mirror-url-auth-canary"}
+	config.Providers.OpenSubtitles.Username = "opensubtitles-account-canary"
 	config.Providers.OpenSubtitles.APIKey = "opensubtitles-api-canary"
 	config.Providers.OpenSubtitles.Password = "opensubtitles-password-canary"
 	config.Providers.ASSRT.Token = "assrt-token-canary"
@@ -58,7 +59,7 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 		"opensubtitles-api-canary", "opensubtitles-password-canary",
 		"assrt-token-canary", "subhd-cookie-canary",
 		"proxy-user", "proxy-password", "proxy-token-canary",
-		"custom-cookie-canary", "custom-token-canary", "custom-api-canary", "custom-password-canary",
+		"custom-cookie-canary", "custom-token-canary", "custom-api-canary", "custom-password-canary", "custom-account-name", "opensubtitles-account-canary",
 		"opensubtitles-user", "opensubtitles-pass", "opensubtitles-url-key-canary", "opensubtitles-fragment-canary",
 		"assrt-url-token-canary", "subhd-url-cookie-canary", "mirror-url-auth-canary",
 		"custom-url-user", "custom-url-pass", "custom-url-secret-canary", "custom-mirror-key-canary",
@@ -69,6 +70,7 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 	}
 	for _, flag := range []string{
 		"\"api_key_configured\":true",
+		"\"username_configured\":true",
 		"\"password_configured\":true",
 		"\"token_configured\":true",
 		"\"cookie_configured\":true",
@@ -103,7 +105,9 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 		}
 	}
 	persisted := application.Configuration()
-	if persisted.Providers.OpenSubtitles.APIKey != "opensubtitles-api-canary" ||
+	if persisted.Providers.OpenSubtitles.Username != "opensubtitles-account-canary" ||
+		persisted.Providers.Custom[0].Username != "custom-account-name" ||
+		persisted.Providers.OpenSubtitles.APIKey != "opensubtitles-api-canary" ||
 		persisted.Providers.OpenSubtitles.Password != "opensubtitles-password-canary" ||
 		persisted.Providers.ASSRT.Token != "assrt-token-canary" ||
 		persisted.Providers.SubHD.Cookie != "subhd-cookie-canary" {
