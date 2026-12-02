@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/wstxwd007/subtitlehub/internal/credentials"
 	"github.com/wstxwd007/subtitlehub/internal/matcher"
 	"github.com/wstxwd007/subtitlehub/internal/model"
 	"github.com/wstxwd007/subtitlehub/internal/providers"
@@ -43,6 +44,7 @@ type App struct {
 	downloadsMu     sync.Mutex
 	state           model.State
 	store           *store.Store
+	credentialKeys  *credentials.Manager
 	persistStateFn  func(model.State) error // injectable persistence seam for failure-path regression tests
 	providers       *providers.Manager
 	processor       subtitle.Processor
@@ -113,10 +115,42 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 		database.Close()
 		return nil, err
 	}
-	if !exists {
-		state = defaultState()
-	} else {
+	// Legacy plaintext credentials are backed up with SQLite's Online Backup
+	// API before the first encrypted write. A failed backup blocks migration.
+	if exists && credentials.ContainsPlaintext(state.Providers) {
+		backupPath := filepath.Join(dataDir, "backups", fmt.Sprintf("pre-encryption-%d.db", time.Now().UnixNano()))
+		if err := database.BackupTo(backupPath); err != nil {
+			database.Close()
+			return nil, fmt.Errorf("backup legacy credentials before encryption: %w", err)
+		}
+		manifest := struct {
+			FormatVersion int      `json:"format_version"`
+			StateVersion int       `json:"state_version"`
+			RequiredKeyIDs []string `json:"required_key_ids"`
+			PlaintextCredentials bool `json:"plaintext_credentials"`
+		}{1, state.Version, []string{}, true}
+		data, marshalErr := json.Marshal(manifest)
+		if marshalErr != nil { database.Close(); return nil, marshalErr }
+		if writeErr := atomicWrite(backupPath+".manifest.json", data, 0o600); writeErr != nil {
+			_ = os.Remove(backupPath)
+			database.Close()
+			return nil, fmt.Errorf("write legacy backup manifest: %w", writeErr)
+		}
+	}
+	keyManager, err := credentials.Open(filepath.Join(dataDir, "provider-keys.json"), exists && credentials.ContainsEncrypted(state.Providers))
+	if err != nil {
+		database.Close()
+		return nil, fmt.Errorf("provider credential encryption unavailable: %w", err)
+	}
+	if exists {
+		state.Providers, err = keyManager.OpenSettings(state.Providers)
+		if err != nil {
+			database.Close()
+			return nil, fmt.Errorf("decrypt provider credentials: %w", err)
+		}
 		state = migrateState(state)
+	} else {
+		state = defaultState()
 	}
 	// Counters describe only the current process' active or most recently
 	// completed scan. Keeping yesterday's values after a restart looked like
@@ -128,7 +162,7 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 		return nil, err
 	}
 	application := &App{
-		state: state, store: database, providers: manager, dataDir: dataDir,
+		state: state, store: database, credentialKeys: keyManager, providers: manager, dataDir: dataDir,
 		processor: subtitle.Processor{CacheDirectory: filepath.Join(dataDir, "cache"), Formats: state.Settings.PreferredFormats},
 		startedAt: time.Now(), logger: logger,
 	}
@@ -1508,7 +1542,51 @@ func (a *App) saveState(state model.State) error {
 	if a.persistStateFn != nil {
 		return a.persistStateFn(state)
 	}
+	if a.credentialKeys == nil {
+		return errors.New("provider credential keyring is unavailable")
+	}
+	sealed, err := a.credentialKeys.Seal(state.Providers)
+	if err != nil { return fmt.Errorf("encrypt provider credentials: %w", err) }
+	state.Providers = sealed
 	return a.store.Save(state)
+}
+
+// RotateProviderCredentialKey stages a new key while retaining every prior
+// version. The database is committed with the new key before callers may
+// arrange retirement; a failed write therefore leaves all old data decryptable.
+func (a *App) RotateProviderCredentialKey() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.credentialKeys == nil { return errors.New("provider credential keyring is unavailable") }
+	if err := a.credentialKeys.Rotate(); err != nil { return err }
+	if err := a.persistLocked(); err != nil {
+		return fmt.Errorf("new key is durable but credential database rotation did not commit; previous keys retained: %w", err)
+	}
+	return nil
+}
+
+// BackupTo creates a consistent database snapshot and a non-secret manifest
+// that records the exact key versions required to decrypt its credentials.
+func (a *App) BackupTo(destination string) error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.credentialKeys == nil { return errors.New("provider credential keyring is unavailable") }
+	sealed, err := a.credentialKeys.Seal(a.state.Providers)
+	if err != nil { return err }
+	if err := a.store.BackupTo(destination); err != nil { return err }
+	manifest := struct {
+		FormatVersion int `json:"format_version"`
+		StateVersion int `json:"state_version"`
+		RequiredKeyIDs []string `json:"required_key_ids"`
+		PlaintextCredentials bool `json:"plaintext_credentials"`
+	}{1, a.state.Version, a.credentialKeys.RequiredKeyIDs(sealed), false}
+	data, err := json.Marshal(manifest)
+	if err != nil { _ = os.Remove(destination); return err }
+	if err := atomicWrite(destination+".manifest.json", data, 0o600); err != nil {
+		_ = os.Remove(destination)
+		return fmt.Errorf("write backup manifest: %w", err)
+	}
+	return nil
 }
 
 func (a *App) persistForContextLocked(ctx context.Context) error {

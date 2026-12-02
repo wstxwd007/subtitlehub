@@ -195,3 +195,17 @@ func (m *Manager) persist() error {
 	defer dir.Close()
 	return dir.Sync()
 }
+
+func ContainsEncrypted(settings model.ProviderSettings) bool {
+	for _, value := range providerValues(settings) {
+		if strings.HasPrefix(value, envelopePrefix) { return true }
+	}
+	return false
+}
+
+func ContainsPlaintext(settings model.ProviderSettings) bool {
+	for _, value := range providerValues(settings) {
+		if value != "" && !strings.HasPrefix(value, envelopePrefix) { return true }
+	}
+	return false
+}
