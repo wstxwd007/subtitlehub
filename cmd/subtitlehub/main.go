@@ -40,6 +40,13 @@ func main() {
  defer application.Close()
  rootContext,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
  application.Start(rootContext)
+ // Emit a short-lived bootstrap capability only once, directly to the local
+ // operator console (including Docker logs), independent of log level.
+ if !authManager.Initialized() && strings.EqualFold(env("SUBTITLEHUB_WEB_SETUP","true"),"true") {
+  if code,setupErr:=authManager.BeginSetup();setupErr==nil {
+   fmt.Fprintf(os.Stderr,"SUBTITLEHUB_SETUP_CODE=%s (valid for 30 minutes; keep private; restart to renew)\n",code)
+  } else { logger.Warn("网页初始化不可用，请使用本地管理员 CLI") }
+ }
  handler:=server.NewWithAuth(application,version,logger,authManager).Handler()
  httpServer:=&http.Server{
   Addr:env("SUBTITLEHUB_LISTEN",":19036"),Handler:handler,

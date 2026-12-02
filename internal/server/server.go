@@ -39,6 +39,7 @@ func New(application *app.App, version string, logger *slog.Logger) *Server {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/setup", s.authSetup)
 	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.HandleFunc("POST /api/auth/password", s.authChangePassword)
 	mux.HandleFunc("GET /api/admin/overview", s.adminOverview)

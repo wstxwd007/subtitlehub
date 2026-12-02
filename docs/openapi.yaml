@@ -34,6 +34,33 @@ paths:
                   version: { type: string }
                   web_bundle: { type: string, description: Fingerprinted embedded JavaScript filename }
                   time: { type: string, format: date-time }
+  /api/auth/setup:
+    post:
+      tags: [Service]
+      summary: Initialize the first administrator with a private startup code
+      operationId: initializeAdministrator
+      description: Same-origin Origin required. Available only before initial credential creation, while a locally issued code remains valid. Does not issue a session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, password, confirm_password]
+              properties:
+                code: { type: string, pattern: '^[0-9a-f]{48}$', writeOnly: true }
+                password: { type: string, minLength: 12, writeOnly: true }
+                confirm_password: { type: string, minLength: 12, writeOnly: true }
+      responses:
+        "200": { description: Initialized; normal login required }
+        "400": { description: Invalid request or password }
+        "401": { description: Invalid setup code }
+        "403": { description: Origin or host rejected }
+        "409": { description: Setup unavailable }
+        "415": { description: JSON content type required }
+        "500": { description: Initialization persistence failure }
+        "503": { description: Authentication unavailable }
   /api/admin/overview:
     get:
       tags: [Administration]

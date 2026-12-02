@@ -403,6 +403,8 @@ docker run -d \
 
 ## 首次配置
 
+v0.2.25 R3 首次部署时，无须 SSH：在 Portainer 容器 Logs 中找到最新的 `SUBTITLEHUB_SETUP_CODE=`，打开网页初始化向导，输入等号后的 48 位激活码并设置至少 12 个字符的管理员密码。完成后正常登录。激活码 30 分钟有效，错误尝试 10 次后须在本地重启容器；已有管理员账户不受影响。日志须保密；使用 `SUBTITLEHUB_WEB_SETUP=false` 可禁用网页初始化，保留本地 CLI。参见 [管理员认证与恢复](docs/ADMIN_AUTH.md)。
+
 1. 进入“服务设置”。
 2. 按需要启用 `SubHD Web`、ASSRT、OpenSubtitles。配置卡默认折叠，点击“编辑”展开；SubHD 通常不需要 Cookie，只有浏览器已完成站点验证时才填写。
 3. ASSRT 需要自己的上游 Token；OpenSubtitles 的 API Key 可搜索，自动下载还必须填写用户名和密码。

@@ -1,10 +1,32 @@
 <script lang="ts">
  export let initialized = false;
+ export let ready = false;
+ export let setupAvailable = false;
+ export let onInitialized: () => void;
+ import { submitAdminSetup, setupPasswordError } from './auth-setup';
+ let code = '';
+ let confirmation = '';
  export let error = '';
  export let onAuthenticated: (csrfToken: string) => void;
  let password = '';
  let busy = false;
  let loginError = '';
+ $: if (initialized) { code = ''; confirmation = ''; }
+
+ async function setup() {
+  if (busy || !setupAvailable) return;
+  loginError = '';
+  const validation = setupPasswordError(password, confirmation);
+  if (validation) { loginError = validation; return; }
+  busy = true;
+  try {
+   await submitAdminSetup(code, password, confirmation);
+   code = ''; password = ''; confirmation = '';
+   onInitialized();
+  } catch (cause) {
+   loginError = cause instanceof Error ? cause.message : '初始化失败';
+  } finally { busy = false; }
+ }
 
  async function login() {
   if (!password || busy) return;
@@ -35,12 +57,29 @@
  <section class="auth-panel" aria-labelledby="auth-title">
   <div class="auth-mark">S</div>
   <p class="eyebrow">SUBTITLE OPERATIONS</p>
-  <h1 id="auth-title">SubtitleHub 管理员登录</h1>
+  <h1 id="auth-title">{ready && !initialized && !error ? 'SubtitleHub 首次初始化' : 'SubtitleHub 管理员登录'}</h1>
   {#if error}
    <p class="auth-error" role="alert">{error}</p>
+  {:else if !ready}
+   <p class="auth-description" role="status">正在读取认证状态…</p>
   {:else if !initialized}
-   <p class="auth-description">管理员账户尚未初始化。为防止网络访问者抢占账户，请在 QNAP 本地终端执行容器管理员命令，然后刷新本页面。命令必须以应用配置的 PUID/PGID 运行（默认 1000:1000），以确保凭据文件归服务进程所有。</p>
-   <p class="auth-command"><code>/usr/local/bin/subtitlehub admin init</code></p>
+   {#if setupAvailable}
+    <p class="auth-description">在 Portainer 的容器日志（Logs）中找到最新的 <code>SUBTITLEHUB_SETUP_CODE</code>，复制等号后的 48 位激活码。有效期 30 分钟，初始化成功后立即失效。</p>
+    <form on:submit|preventDefault={setup}>
+     <label for="setup-code">一次性激活码</label>
+     <input id="setup-code" type="password" autocomplete="off" spellcheck={false} bind:value={code} required maxlength={48} />
+     <label for="setup-password">管理员密码（至少 12 个字符）</label>
+     <input id="setup-password" type="password" autocomplete="new-password" bind:value={password} required />
+     <label for="setup-confirmation">确认密码</label>
+     <input id="setup-confirmation" type="password" autocomplete="new-password" bind:value={confirmation} required />
+     {#if loginError}<p class="auth-error" role="alert">{loginError}</p>{/if}
+     <button class="auth-submit" type="submit" disabled={busy || !code || !password || !confirmation}>{busy ? '正在初始化…' : '初始化管理员'}</button>
+    </form>
+   {:else}
+    <p class="auth-description">网页初始化暂不可用。若激活码过期或尝试次数用尽，请在 Portainer 重启容器，查看最新日志并刷新页面。也可以使用本地 CLI。</p>
+   {/if}
+   <p class="auth-description">请仅在可信局域网或 HTTPS 下操作，不要公开激活码或容器日志。</p>
+   <details><summary>本地 CLI 备用方式</summary><p class="auth-command"><code>/usr/local/bin/subtitlehub admin init</code></p><p class="auth-description">以实际 PUID/PGID 执行，完成后重启容器。</p></details>
   {:else}
    <form on:submit|preventDefault={login}>
     <label for="admin-password">管理员密码</label>
@@ -54,13 +93,15 @@
 </div>
 
 <style>
- .auth-overlay{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:24px;background:var(--surface,#10151f);color:var(--text,#f4f6fa)}
- .auth-panel{width:min(100%,420px);padding:36px;border:1px solid var(--border,#303846);border-radius:20px;background:var(--panel,#171e2a);box-shadow:0 24px 80px #0005}
+ .auth-overlay{overflow:auto;position:fixed;inset:0;z-index:10000;display:flex;justify-content:center;align-items:flex-start;padding:24px;background:var(--surface,#10151f);color:var(--text,#f4f6fa)}
+ .auth-panel{margin:auto;box-sizing:border-box;width:min(100%,420px);padding:36px;border:1px solid var(--border,#303846);border-radius:20px;background:var(--panel,#171e2a);box-shadow:0 24px 80px #0005}
  .auth-mark{display:grid;place-items:center;width:48px;height:48px;margin-bottom:24px;border-radius:14px;background:var(--accent,#4263eb);color:white;font-size:25px;font-weight:800}
  .eyebrow{margin:0 0 8px;color:var(--muted,#98a2b3);font-size:11px;letter-spacing:.16em}
  h1{margin:0 0 24px;font-size:24px}
  label{display:block;margin-bottom:8px;font-size:13px}
  input{box-sizing:border-box;width:100%;padding:13px 14px;border:1px solid var(--border,#394353);border-radius:10px;background:var(--surface,#10151f);color:inherit;font:inherit}
+ input + label{margin-top:14px}
+ details{font-size:13px;margin-top:12px}
  .auth-submit{width:100%;margin-top:18px;padding:13px;border:0;border-radius:10px;background:var(--accent,#4263eb);color:white;font:inherit;font-weight:700;cursor:pointer}
  .auth-submit:disabled{opacity:.55;cursor:not-allowed}
  .auth-description,.auth-footnote{color:var(--muted,#98a2b3);font-size:13px;line-height:1.7}

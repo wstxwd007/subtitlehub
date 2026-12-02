@@ -48,6 +48,8 @@ type Manager struct {
  sessions map[string]session
  attempts map[string]loginAttempt
  hashSlots chan struct{}
+ setup *setupChallenge
+ setupIssued bool
  now func() time.Time
 }
 
@@ -77,7 +79,7 @@ func(m *Manager)Initialize(password string)error{
  record,err:=m.makePasswordRecord(password);if err!=nil{return err}
  m.mu.Lock();defer m.mu.Unlock()
  if m.credential!=nil{return ErrAlreadyInitialized}
- if err:=m.persist(record);err!=nil{return err};m.credential=&record;return nil
+ if err:=m.persistInitial(record);err!=nil{return err};m.credential=&record;m.setup=nil;return nil
 }
 func(m *Manager)Login(remote,password string)(string,time.Time,error){
  now:=m.now();key:=strings.TrimSpace(remote);if key==""{key="unknown"}
@@ -124,14 +126,14 @@ func(m *Manager)ChangePassword(token,password string)error{
  m.mu.Lock();defer m.mu.Unlock();current,ok:=m.sessions[tokenDigest(token)]
  if !ok||!m.now().Before(current.ExpiresAt){return ErrInvalidSession}
  if err:=m.persist(record);err!=nil{return err}
- m.credential=&record;m.sessions=make(map[string]session);m.attempts=make(map[string]loginAttempt);return nil
+ m.credential=&record;m.setup=nil;m.sessions=make(map[string]session);m.attempts=make(map[string]loginAttempt);return nil
 }
 // ResetPassword is exposed only through the local administrator recovery CLI.
 func(m *Manager)ResetPassword(password string)error{
  if err:=validatePassword(password);err!=nil{return err}
  record,err:=m.makePasswordRecord(password);if err!=nil{return err}
  m.mu.Lock();defer m.mu.Unlock();if err:=m.persist(record);err!=nil{return err}
- m.credential=&record;m.sessions=make(map[string]session);m.attempts=make(map[string]loginAttempt);return nil
+ m.credential=&record;m.setup=nil;m.sessions=make(map[string]session);m.attempts=make(map[string]loginAttempt);return nil
 }
 func(m *Manager)cleanupLocked(now time.Time){
  for k,v:=range m.sessions{if !now.Before(v.ExpiresAt){delete(m.sessions,k)}}
@@ -153,7 +155,9 @@ func verifyPassword(r passwordRecord,p string)bool{
  actual:=argon2.IDKey([]byte(p),salt,argonIterations,argonMemory,argonParallelism,argonKeyLength)
  return subtle.ConstantTimeCompare(actual,expected)==1
 }
-func(m *Manager)persist(record passwordRecord)error{
+func(m *Manager)persist(record passwordRecord)error{return m.persistMode(record,false)}
+func(m *Manager)persistInitial(record passwordRecord)error{return m.persistMode(record,true)}
+func(m *Manager)persistMode(record passwordRecord,exclusive bool)error{
  dir:=filepath.Dir(m.path);if err:=os.MkdirAll(dir,0700);err!=nil{return fmt.Errorf("create administrator state directory: %w",err)}
  data,err:=json.Marshal(record);if err!=nil{return err}
  tmp,err:=os.CreateTemp(dir,".admin-state-*");if err!=nil{return fmt.Errorf("create administrator state: %w",err)}
@@ -162,7 +166,9 @@ func(m *Manager)persist(record passwordRecord)error{
  if _,err:=tmp.Write(data);err!=nil{tmp.Close();return err}
  if err:=tmp.Sync();err!=nil{tmp.Close();return err}
  if err:=tmp.Close();err!=nil{return err}
- if err:=os.Rename(name,m.path);err!=nil{return fmt.Errorf("replace administrator state: %w",err)}
+ if exclusive {
+  if err:=os.Link(name,m.path);err!=nil{if errors.Is(err,os.ErrExist){return ErrAlreadyInitialized};return fmt.Errorf("create administrator state exclusively: %w",err)}
+ }else if err:=os.Rename(name,m.path);err!=nil{return fmt.Errorf("replace administrator state: %w",err)}
  d,err:=os.Open(dir);if err!=nil{return fmt.Errorf("open administrator state directory for sync: %w",err)}
  defer d.Close();if err:=d.Sync();err!=nil{return fmt.Errorf("sync administrator state directory: %w",err)}
  return nil

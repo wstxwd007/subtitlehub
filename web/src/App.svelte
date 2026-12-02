@@ -453,6 +453,7 @@
   let downloads: DownloadRecord[] = [];
   let authReady = false;
   let authInitialized = false;
+  let authSetupAvailable = false;
   let authenticated = false;
   let authError = '';
   let csrfToken = '';
@@ -630,6 +631,7 @@
       const payload = await response.json();
       if (!response.ok || payload.ok === false) throw new Error(payload.error || '无法读取认证状态');
       authInitialized = Boolean(payload.data?.initialized);
+      authSetupAvailable = payload.data?.setup_available === true;
       authenticated = Boolean(payload.data?.authenticated);
       csrfToken = typeof payload.data?.csrf_token === 'string' ? payload.data.csrf_token : '';
       authError = '';
@@ -3050,6 +3052,6 @@
 	  </div>
 	{/if}
 {#if !authReady || !authenticated}
-  <AuthGate initialized={authInitialized} error={authError} onAuthenticated={handleAuthenticated} />
+  <AuthGate ready={authReady} initialized={authInitialized} setupAvailable={authSetupAvailable} error={authError} onAuthenticated={handleAuthenticated} onInitialized={() => { void initializeAuthentication(); }} />
 {/if}
 </div>

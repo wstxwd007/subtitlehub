@@ -16,7 +16,7 @@ const adminSessionCookie = "subtitlehub_session"
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
  return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
   publicAuthRoute := (r.Method == http.MethodGet && r.URL.Path == "/api/auth/status") ||
-   (r.Method == http.MethodPost && r.URL.Path == "/api/auth/login")
+   (r.Method == http.MethodPost && (r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/setup"))
   adminRoute := strings.HasPrefix(r.URL.Path,"/api/admin/")
   sessionAuthRoute := r.Method == http.MethodPost && (r.URL.Path == "/api/auth/password" || r.URL.Path == "/api/auth/logout")
   if !publicAuthRoute && !adminRoute && !sessionAuthRoute {
@@ -45,7 +45,7 @@ func (s *Server) authStatus(w http.ResponseWriter,r *http.Request) {
  authenticated:=false
  csrfToken:=""
  if cookie,err:=r.Cookie(adminSessionCookie);err==nil {authenticated=s.auth.Validate(cookie.Value);if authenticated{csrfToken,_=s.auth.CSRF(cookie.Value)}}
- writeAPI(w,http.StatusOK,map[string]any{"initialized":s.auth.Initialized(),"authenticated":authenticated,"csrf_token":csrfToken})
+ writeAPI(w,http.StatusOK,map[string]any{"initialized":s.auth.Initialized(),"setup_available":s.auth.SetupAvailable(),"authenticated":authenticated,"csrf_token":csrfToken})
 }
 
 func (s *Server) authLogin(w http.ResponseWriter,r *http.Request) {

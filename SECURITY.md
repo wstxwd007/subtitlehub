@@ -22,7 +22,7 @@ These controls reduce risk but do not constitute a formal security certification
 
 ## Important deployment limitation
 
-**The administration UI and API require the locally initialized administrator session.** Initialization and password recovery are local interactive CLI operations. Keep the service on a trusted network and use HTTPS for remote access; a trusted reverse proxy must be explicitly configured and must overwrite forwarded headers.
+**The administration UI and API require the locally initialized administrator session.** First-time initialization requires either the short-lived private startup-log setup code or a local interactive CLI. Password recovery remains CLI-only. The setup code is an intentional, limited exception to ordinary secret-free logging; restrict access to startup logs and set `SUBTITLEHUB_WEB_SETUP=false` when logs cannot be kept private. Keep the service on a trusted network and use HTTPS for remote access; a trusted reverse proxy must be explicitly configured and must overwrite forwarded headers.
 
 ## Reporting a vulnerability
 

@@ -38,6 +38,10 @@ Provider 检测失败时，`search_message`、`download_message` 等能力字段
 - URL 凭据必须先保存公开地址，然后提交包含真实凭据的完整 URL，公开地址须与已保存地址一致。清除 URL 凭据保留公开地址。主地址和代理提供独立前端操作；备用地址 URL 凭据可通过专用 API 操作。任意不受识别规则覆盖的 URL 路径或参数可能包含敏感信息，不应把秘密编码在普通地址字段中。
 - 所有更新在持久化成功后才替换运行时 Provider Manager；失败不推进 Revision。
 
+## v0.2.25 R3 首次管理员初始化
+
+`GET /api/auth/status` 返回 `initialized`、`setup_available`、`authenticated` 与当前有效会话的 `csrf_token`，不返回激活码或摘要。`POST /api/auth/setup` 仅接受同源 `Origin` 和 JSON（最大 8192 字节），字段为 `code`、`password`、`confirm_password`，成功返回 `data.initialized=true`，不创建会话；随后使用普通登录接口。无效码返回 401，过期、尝试上限、已有账户或未启用返回 409，密码或 JSON 无效返回 400，错误 Content-Type 返回 415，跨来源返回 403，持久化失败返回 500。激活码只能从本地容器启动日志获取，不能通过 HTTP 刷新。详见 [ADMIN_AUTH.md](ADMIN_AUTH.md)。
+
 ## 通用响应
 
 成功：
