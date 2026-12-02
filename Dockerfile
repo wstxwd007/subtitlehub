@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.7
 
-ARG NODE_VERSION=24
-ARG GO_VERSION=1.26
+ARG NODE_IMAGE=node:24-alpine@sha256:50c8e8ca1d27439048670df5883f32d57cf81cff6233222c893fd0d9884cbd81
+ARG GO_IMAGE=golang:1.26-alpine@sha256:30b1e546a9c7fa3b747c2bdba3a0c7bdf3a02ebb4c5b8405d2f948d7e8aac4ec
+ARG RUNTIME_IMAGE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-FROM node:${NODE_VERSION}-alpine AS web-builder
+FROM ${NODE_IMAGE} AS web-builder
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
@@ -14,7 +15,7 @@ ARG APP_VERSION=0.2.25
 ENV VITE_APP_VERSION=${APP_VERSION}
 RUN npm run build
 
-FROM golang:${GO_VERSION}-alpine AS go-builder
+FROM ${GO_IMAGE} AS go-builder
 RUN apk add --no-cache build-base sqlite-dev
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -33,7 +34,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -ldflags="-s -w -X main.version=${APP_VERSION}" \
       -o /out/subtitlehub ./cmd/subtitlehub
 
-FROM alpine:3.24
+FROM ${RUNTIME_IMAGE}
 RUN apk add --no-cache \
       7zip \
       ca-certificates \
