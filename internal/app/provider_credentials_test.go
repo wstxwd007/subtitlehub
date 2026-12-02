@@ -152,6 +152,6 @@ func TestSuccessfulKeyRotationSurvivesProcessRestartAndRetainsBackupKeys(t *test
 	restarted,err:=Open(root,logger);if err!=nil{t.Fatalf("restart after successful rotation: %v",err)}
 	defer restarted.Close()
 	if got:=restarted.Configuration().Providers.ASSRT.Token;got!="successful-rotation-canary"{t.Fatalf("credential lost after successful rotation: %q",got)}
-	if _,ok:=restarted.credentialKeys.ring.Keys[oldID];!ok{t.Fatal("previous key version was discarded while backups may still reference it")}
+	if !restarted.credentialKeys.HasKeyVersion(oldID){t.Fatal("previous key version was discarded while backups may still reference it")}
 	if restarted.credentialKeys.CurrentKeyID()!=newID{t.Fatal("current key version changed unexpectedly on restart")}
 }

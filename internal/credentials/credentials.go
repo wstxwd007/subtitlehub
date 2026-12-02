@@ -274,3 +274,8 @@ func (m *Manager) RequiredKeyIDsForState(state model.State) []string {
 	for id:=range set { result=append(result,id) }
 	return result
 }
+
+func (m *Manager) HasKeyVersion(id string) bool {
+	_,ok:=m.ring.Keys[id]
+	return ok
+}
