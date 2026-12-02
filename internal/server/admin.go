@@ -462,12 +462,48 @@ func (s *Server) adminProviderTestOne(w http.ResponseWriter, r *http.Request) {
 }
 
 func providerURLsContainCredentials(providers safeProviderSettings) bool {
-	values:=[]string{providers.OpenSubtitles.BaseURL,providers.ASSRT.BaseURL,providers.SubHD.BaseURL}
-	values=append(values,providers.SubHD.MirrorURLs...)
-	for _,provider:=range providers.Custom{
-		values=append(values,provider.BaseURL)
-		values=append(values,provider.MirrorURLs...)
+	values := []string{providers.OpenSubtitles.BaseURL, providers.ASSRT.BaseURL, providers.SubHD.BaseURL}
+	values = append(values, providers.SubHD.MirrorURLs...)
+	for _, provider := range providers.Custom {
+		values = append(values, provider.BaseURL)
+		values = append(values, provider.MirrorURLs...)
 	}
-	for _,value:=range values{if app.URLContainsCredentials(value){return true}}
+	for _, value := range values {
+		if providerURLContainsUnredactedCredentials(value) {
+			return true
+		}
+	}
+	return false
+}
+
+// A GET /api/admin/config response deliberately masks URL query credentials.
+// Permit that exact masked representation to round-trip through the general
+// settings form, while still rejecting user-supplied credential values.
+func providerURLContainsUnredactedCredentials(value string) bool {
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return app.URLContainsCredentials(value)
+	}
+	if parsed.User != nil {
+		return true
+	}
+	query := parsed.Query()
+	for key, values := range query {
+		probe := (&url.URL{Scheme: "https", Host: "redaction.invalid", RawQuery: url.Values{key: values}.Encode()}).String()
+		if !app.URLContainsCredentials(probe) {
+			continue
+		}
+		for _, item := range values {
+			switch strings.TrimSpace(item) {
+			case "[REDACTED]", "REDACTED", "********", "***":
+				continue
+			default:
+				return true
+			}
+		}
+	}
+	if parsed.Fragment != "" && app.URLContainsCredentials(value) {
+		return true
+	}
 	return false
 }
