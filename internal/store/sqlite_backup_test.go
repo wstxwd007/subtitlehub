@@ -41,6 +41,19 @@ func TestBackupToIncludesCommittedWALStateAndUsesPrivatePermissions(t *testing.T
 		t.Fatal("expected committed state to remain in a non-empty WAL")
 	}
 
+	// The CLI backup path must coexist with the running application process:
+	// it opens a separate read-only SQLite connection and snapshots the WAL.
+	onlinePath:=filepath.Join(root,"backups","online.db")
+	onlineState,err:=BackupDatabaseOnline(databasePath,onlinePath)
+	if err!=nil{t.Fatalf("online backup while Store is open: %v",err)}
+	if !reflect.DeepEqual(onlineState,want){t.Fatalf("online backup snapshot mismatch: got %#v want %#v",onlineState,want)}
+	onlineInfo,err:=os.Stat(onlinePath);if err!=nil{t.Fatal(err)}
+	if got:=onlineInfo.Mode().Perm();got!=0o600{t.Fatalf("online backup permissions=%04o, want 0600",got)}
+	onlineCopy,err:=Open(onlinePath);if err!=nil{t.Fatal(err)}
+	onlineLoaded,found,err:=onlineCopy.Load()
+	if err!=nil||!found||!reflect.DeepEqual(onlineLoaded,want){t.Fatalf("online backup did not contain committed WAL state: found=%v state=%#v err=%v",found,onlineLoaded,err)}
+	onlineCopy.Close()
+
 	backupPath := filepath.Join(root, "backups", "state.db")
 	if err := store.BackupTo(backupPath); err != nil {
 		t.Fatalf("create online backup: %v", err)
