@@ -115,32 +115,49 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 		database.Close()
 		return nil, err
 	}
-	// Legacy plaintext credentials are backed up with SQLite's Online Backup
-	// API before the first encrypted write. A failed backup blocks migration.
-	if exists && credentials.ContainsPlaintext(state.Providers) {
-		backupPath := filepath.Join(dataDir, "backups", fmt.Sprintf("pre-encryption-%d.db", time.Now().UnixNano()))
+	if exists && (state.Version < 0 || state.Version > model.StateVersion) {
+		database.Close()
+		return nil, fmt.Errorf("unsupported application state version %d", state.Version)
+	}
+	keyPath := filepath.Join(dataDir, "provider-keys.json")
+	hasEncryptedCredentials := exists && credentials.ContainsEncrypted(state.Providers)
+	hasPlaintextCredentials := exists && credentials.ContainsPlaintext(state.Providers)
+	var keyManager *credentials.Manager
+	// If encrypted values already exist, validate their keyring before doing
+	// anything that could change durable state. Never synthesize a replacement.
+	if hasEncryptedCredentials {
+		keyManager, err = credentials.Open(keyPath, true)
+		if err != nil { database.Close(); return nil, fmt.Errorf("provider credential encryption unavailable: %w", err) }
+	}
+	needsMigrationBackup := exists && (state.Version < model.StateVersion || hasPlaintextCredentials)
+	if needsMigrationBackup {
+		backupPath := filepath.Join(dataDir, "backups", fmt.Sprintf("pre-migration-%d.db", time.Now().UnixNano()))
 		if err := database.BackupTo(backupPath); err != nil {
 			database.Close()
-			return nil, fmt.Errorf("backup legacy credentials before encryption: %w", err)
+			return nil, fmt.Errorf("backup state before migration: %w", err)
 		}
+		requiredKeyIDs := []string{}
+		if keyManager != nil { requiredKeyIDs = keyManager.RequiredKeyIDs(state.Providers) }
 		manifest := struct {
-			FormatVersion int      `json:"format_version"`
-			StateVersion int       `json:"state_version"`
+			FormatVersion int `json:"format_version"`
+			StateVersion int `json:"state_version"`
 			RequiredKeyIDs []string `json:"required_key_ids"`
 			PlaintextCredentials bool `json:"plaintext_credentials"`
-		}{1, state.Version, []string{}, true}
+		}{1, state.Version, requiredKeyIDs, hasPlaintextCredentials}
 		data, marshalErr := json.Marshal(manifest)
-		if marshalErr != nil { database.Close(); return nil, marshalErr }
+		if marshalErr != nil { _ = os.Remove(backupPath); database.Close(); return nil, marshalErr }
 		if writeErr := atomicWrite(backupPath+".manifest.json", data, 0o600); writeErr != nil {
 			_ = os.Remove(backupPath)
 			database.Close()
-			return nil, fmt.Errorf("write legacy backup manifest: %w", writeErr)
+			return nil, fmt.Errorf("write migration backup manifest: %w", writeErr)
 		}
 	}
-	keyManager, err := credentials.Open(filepath.Join(dataDir, "provider-keys.json"), exists && credentials.ContainsEncrypted(state.Providers))
-	if err != nil {
-		database.Close()
-		return nil, fmt.Errorf("provider credential encryption unavailable: %w", err)
+	if keyManager == nil {
+		keyManager, err = credentials.Open(keyPath, false)
+		if err != nil {
+			database.Close()
+			return nil, fmt.Errorf("provider credential encryption unavailable: %w", err)
+		}
 	}
 	if exists {
 		state.Providers, err = keyManager.OpenSettings(state.Providers)

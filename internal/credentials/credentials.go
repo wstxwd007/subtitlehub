@@ -235,9 +235,6 @@ func ValidateBackupKeyVersions(manifestPath, keyringPath string) error {
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil { return fmt.Errorf("decode backup manifest: %w", err) }
 	if manifest.FormatVersion != 1 { return errors.New("unsupported backup manifest version") }
-	if manifest.PlaintextCredentials && len(manifest.RequiredKeyIDs) != 0 {
-		return errors.New("backup manifest has inconsistent plaintext and key-version metadata")
-	}
 	if len(manifest.RequiredKeyIDs) == 0 { return nil }
 	manager, err := Open(keyringPath, true)
 	if err != nil { return err }
