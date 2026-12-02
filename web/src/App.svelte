@@ -179,7 +179,7 @@
 		cooldown_seconds: number;
 	  };
       assrt: { enabled: boolean; base_url: string; token: string; token_configured: boolean };
-      opensubtitles: { enabled: boolean; base_url: string; api_key: string; api_key_configured: boolean; username: string; password: string; password_configured: boolean };
+      opensubtitles: { enabled: boolean; base_url: string; api_key: string; api_key_configured: boolean; username: string; username_configured: boolean; password: string; password_configured: boolean };
 	  custom: CustomProvider[];
 	  removed_providers: string[];
 	  search_order: string[];
@@ -206,6 +206,7 @@
 	api_key?: string;
 	api_key_configured?: boolean;
 	username?: string;
+	username_configured?: boolean;
 	password?: string;
 	password_configured?: boolean;
   };
@@ -811,6 +812,7 @@
         opensubtitles: {
           ...config.providers.opensubtitles,
           api_key_configured: configured('opensubtitles', 'api_key'),
+          username_configured: configured('opensubtitles', 'username'),
           password_configured: configured('opensubtitles', 'password')
         },
         custom: (config.providers.custom || []).map((provider) => ({
@@ -818,6 +820,7 @@
           cookie_configured: configured(provider.id, 'cookie'),
           token_configured: configured(provider.id, 'token'),
           api_key_configured: configured(provider.id, 'api_key'),
+          username_configured: configured(provider.id, 'username'),
           password_configured: configured(provider.id, 'password')
         }))
       }
@@ -2811,9 +2814,9 @@
           <div class="form-grid">
             <label><span>API 地址</span><input bind:value={config.providers.opensubtitles.base_url} placeholder="https://api.opensubtitles.com/api/v1" /></label>
 			<label><span>API Key（搜索必填）</span><input type="password" value={credentialDraftValue('opensubtitles', 'api_key')} on:input={(event) => setCredentialDraft('opensubtitles', 'api_key', (event.currentTarget as HTMLInputElement).value)} autocomplete="new-password" placeholder={credentialIsConfigured('opensubtitles', 'api_key') ? '已配置；输入新值以替换' : 'OpenSubtitles API Key'} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey('opensubtitles', 'api_key')} on:click={() => saveProviderCredential('opensubtitles', 'api_key')}>保存 API Key</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('opensubtitles', 'api_key') || credentialSaving === credentialDraftKey('opensubtitles', 'api_key')} on:click={() => clearProviderCredential('opensubtitles', 'api_key')}>清除</button><small>只填写 API Key 时可以搜索，但不会用于自动下载。</small></label>
-			<label><span>用户名（下载必填）</span><input bind:value={config.providers.opensubtitles.username} autocomplete="username" /></label>
+			<label><span>用户名（下载必填）</span><input value={credentialDraftValue('opensubtitles', 'username')} on:input={(event) => setCredentialDraft('opensubtitles', 'username', (event.currentTarget as HTMLInputElement).value)} autocomplete="username" placeholder={credentialIsConfigured('opensubtitles', 'username') ? '已配置；输入新值以替换' : 'OpenSubtitles 用户名'} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey('opensubtitles', 'username')} on:click={() => saveProviderCredential('opensubtitles', 'username')}>保存用户名</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('opensubtitles', 'username') || credentialSaving === credentialDraftKey('opensubtitles', 'username')} on:click={() => clearProviderCredential('opensubtitles', 'username')}>清除</button></label>
 			<label><span>密码（下载必填）</span><input type="password" value={credentialDraftValue('opensubtitles', 'password')} on:input={(event) => setCredentialDraft('opensubtitles', 'password', (event.currentTarget as HTMLInputElement).value)} autocomplete="new-password" placeholder={credentialIsConfigured('opensubtitles', 'password') ? '已配置；输入新值以替换' : ''} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey('opensubtitles', 'password')} on:click={() => saveProviderCredential('opensubtitles', 'password')}>保存密码</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('opensubtitles', 'password') || credentialSaving === credentialDraftKey('opensubtitles', 'password')} on:click={() => clearProviderCredential('opensubtitles', 'password')}>清除</button></label>
-			{#if config.providers.opensubtitles.enabled && (config.providers.opensubtitles.api_key || config.providers.opensubtitles.api_key_configured) && (!config.providers.opensubtitles.username || (!config.providers.opensubtitles.password && !config.providers.opensubtitles.password_configured))}
+			{#if config.providers.opensubtitles.enabled && (config.providers.opensubtitles.api_key || config.providers.opensubtitles.api_key_configured) && (!config.providers.opensubtitles.username_configured || (!config.providers.opensubtitles.password && !config.providers.opensubtitles.password_configured))}
 				<div class="credential-note wide">当前为“仅搜索”模式。扫描下载时会跳过 OpenSubtitles，并自动尝试下一个已启用字幕源。</div>
 			{/if}
           </div>
@@ -2840,7 +2843,7 @@
 				<label class="wide"><span>Token</span><input type="password" value={credentialDraftValue(provider.id, 'token')} on:input={(event) => setCredentialDraft(provider.id, 'token', (event.currentTarget as HTMLInputElement).value)} autocomplete="new-password" placeholder={credentialIsConfigured(provider.id, 'token') ? '已配置；输入新值以替换' : ''} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey(provider.id, 'token')} on:click={() => saveProviderCredential(provider.id, 'token')}>保存 Token</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured(provider.id, 'token') || credentialSaving === credentialDraftKey(provider.id, 'token')} on:click={() => clearProviderCredential(provider.id, 'token')}>清除</button></label>
 			  {:else if provider.type === 'opensubtitles'}
 				<label><span>API Key</span><input type="password" value={credentialDraftValue(provider.id, 'api_key')} on:input={(event) => setCredentialDraft(provider.id, 'api_key', (event.currentTarget as HTMLInputElement).value)} autocomplete="new-password" placeholder={credentialIsConfigured(provider.id, 'api_key') ? '已配置；输入新值以替换' : ''} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey(provider.id, 'api_key')} on:click={() => saveProviderCredential(provider.id, 'api_key')}>保存 API Key</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured(provider.id, 'api_key') || credentialSaving === credentialDraftKey(provider.id, 'api_key')} on:click={() => clearProviderCredential(provider.id, 'api_key')}>清除</button></label>
-				<label><span>用户名</span><input bind:value={provider.username} autocomplete="username" /></label>
+				<label><span>用户名</span><input value={credentialDraftValue(provider.id, 'username')} on:input={(event) => setCredentialDraft(provider.id, 'username', (event.currentTarget as HTMLInputElement).value)} autocomplete="username" placeholder={credentialIsConfigured(provider.id, 'username') ? '已配置；输入新值以替换' : 'OpenSubtitles 用户名'} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey(provider.id, 'username')} on:click={() => saveProviderCredential(provider.id, 'username')}>保存用户名</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured(provider.id, 'username') || credentialSaving === credentialDraftKey(provider.id, 'username')} on:click={() => clearProviderCredential(provider.id, 'username')}>清除</button></label>
 				<label><span>密码</span><input type="password" value={credentialDraftValue(provider.id, 'password')} on:input={(event) => setCredentialDraft(provider.id, 'password', (event.currentTarget as HTMLInputElement).value)} autocomplete="new-password" placeholder={credentialIsConfigured(provider.id, 'password') ? '已配置；输入新值以替换' : ''} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey(provider.id, 'password')} on:click={() => saveProviderCredential(provider.id, 'password')}>保存密码</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured(provider.id, 'password') || credentialSaving === credentialDraftKey(provider.id, 'password')} on:click={() => clearProviderCredential(provider.id, 'password')}>清除</button></label>
 			  {:else}
 				<label class="wide"><span>备用地址（每行一个）</span><textarea rows="3" value={(provider.mirror_urls || []).join('\n')} on:input={(event) => updateSubHDMirrors(event, index)}></textarea></label>
