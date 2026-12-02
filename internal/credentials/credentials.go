@@ -17,6 +17,7 @@ import (
 )
 
 const envelopePrefix = "shcred:v1:"
+const envelopeNamespace = "shcred:"
 
 type keyring struct {
 	Version int               `json:"version"`
@@ -139,12 +140,12 @@ func (m *Manager) OpenSettings(settings model.ProviderSettings) (model.ProviderS
 
 func (m *Manager) HasEncrypted(settings model.ProviderSettings) bool {
 	values := providerValues(settings)
-	for _, value := range values { if strings.HasPrefix(value, envelopePrefix) { return true } }
+	for _, value := range values { if IsEncryptedValue(value) { return true } }
 	return false
 }
 func (m *Manager) HasPlaintext(settings model.ProviderSettings) bool {
 	values := providerValues(settings)
-	for _, value := range values { if value != "" && !strings.HasPrefix(value, envelopePrefix) { return true } }
+	for _, value := range values { if value != "" && !IsEncryptedValue(value) { return true } }
 	return false
 }
 func (m *Manager) RequiredKeyIDs(settings model.ProviderSettings) []string {
@@ -166,7 +167,8 @@ func providerValues(s model.ProviderSettings) []string {
 
 func (m *Manager) seal(provider, field, value string) (string, error) {
 	if value == "" { return "", nil }
-	if strings.HasPrefix(value, envelopePrefix) {
+	if strings.HasPrefix(value, envelopeNamespace) {
+		if !strings.HasPrefix(value,envelopePrefix) { return "", errors.New("unsupported provider credential envelope version") }
 		plain, err := m.open(provider, field, value); if err != nil { return "", err }
 		value = plain
 	}
@@ -181,7 +183,9 @@ func (m *Manager) seal(provider, field, value string) (string, error) {
 }
 
 func (m *Manager) open(provider, field, value string) (string, error) {
-	if value == "" || !strings.HasPrefix(value, envelopePrefix) { return value, nil }
+	if value == "" { return value, nil }
+	if strings.HasPrefix(value,envelopeNamespace) && !strings.HasPrefix(value,envelopePrefix) { return "", errors.New("unsupported provider credential envelope version") }
+	if !strings.HasPrefix(value, envelopePrefix) { return value, nil }
 	parts := strings.Split(strings.TrimPrefix(value, envelopePrefix), ":")
 	if len(parts) != 3 { return "", errors.New("provider credential envelope is malformed") }
 	encodedKey, ok := m.ring.Keys[parts[0]]
@@ -246,7 +250,7 @@ func ValidateBackupKeyVersions(manifestPath, keyringPath string) error {
 	return nil
 }
 
-func IsEncryptedValue(value string) bool { return strings.HasPrefix(value,envelopePrefix) }
+func IsEncryptedValue(value string) bool { return strings.HasPrefix(value,envelopeNamespace) }
 func IsPlaintextValue(value string) bool { return value!="" && !IsEncryptedValue(value) }
 func (m *Manager) SealProxyURL(value string) (string,error) {
 	if value=="" { return "",nil }
