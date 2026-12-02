@@ -28,6 +28,11 @@ func TestProviderCredentialReplaceClearAndCustom(t *testing.T){
  if err:=application.UpdateProviderCredential("custom-os","username","replace","custom-user-canary");err!=nil{t.Fatal(err)}
  if got:=application.Configuration().Providers.Custom[0].APIKey;got!="custom-api-key-canary"{t.Fatalf("custom API key not persisted: %q",got)}
  config=application.Configuration()
+ config.Providers.Custom[0].Cookie="custom-cookie-canary"
+ config.Providers.Custom[0].Token="custom-token-canary"
+ config.Providers.Custom[0].Password="custom-password-canary"
+ if err:=application.UpdateConfiguration(config);err!=nil{t.Fatal(err)}
+ config=application.Configuration()
  config.Providers.Custom[0].Type="assrt"
  config.Providers.Custom[0].BaseURL="https://api.assrt.net"
  if err:=application.UpdateConfiguration(config);err!=nil{t.Fatal(err)}
