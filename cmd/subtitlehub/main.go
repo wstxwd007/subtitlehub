@@ -66,6 +66,13 @@ func runAdminCommand(args []string) error {
  for i:=1;i<len(args);i++{
   if args[i]=="--data-dir"&&i+1<len(args){dataDir=args[i+1];i++}else if args[i]=="--backup"&&i+1<len(args){backupPath=args[i+1];i++}else if args[i]=="--destination"&&i+1<len(args){destinationPath=args[i+1];i++}else{return fmt.Errorf("unknown admin argument %q",args[i])}
  }
+ if operation=="rotate-provider-key" {
+  if backupPath!=""||destinationPath!="" { return errors.New("backup/destination flags are not valid with key rotation") }
+  application,err:=app.Open(dataDir,newLogger());if err!=nil{return fmt.Errorf("open application for key rotation: %w",err)}
+  rotateErr:=application.RotateProviderCredentialKey()
+  closeErr:=application.Close()
+  if rotateErr!=nil{return rotateErr};return closeErr
+ }
  if operation=="backup" {
   if destinationPath=="" { return errors.New("usage: subtitlehub admin backup --destination /data/backups/state.db [--data-dir /data]") }
   if backupPath!="" { return errors.New("--backup is not valid with admin backup") }
