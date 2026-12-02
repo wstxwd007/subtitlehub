@@ -20,7 +20,7 @@ Passwords are read without terminal echo and are not accepted as command-line ar
 
 If the authentication state exists but is unreadable or corrupt, the service refuses to start. Do not delete the file to bypass authentication; restore it from a trusted backup or use a separately validated recovery procedure.
 
-The login cookie is HttpOnly and SameSite=Strict. The HTTPS/proxy Secure-cookie decision and CSRF/Origin/Host enforcement are completed in Module B.
+The login cookie is HttpOnly and SameSite=Strict. The Secure-cookie decision follows direct TLS or explicitly trusted proxy metadata. CSRF, Origin, Host and trusted-proxy checks are enforced by the HTTP middleware.
 
 ## HTTP and reverse-proxy boundary
 
