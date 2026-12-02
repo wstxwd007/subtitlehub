@@ -42,9 +42,9 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             version="${GITHUB_REF_NAME#v}"
           elif [[ "${GITHUB_REF}" == refs/tags/candidate-* ]]; then
-            version="0.2.24-candidate.${GITHUB_SHA}"
+            version="0.2.25-candidate.${GITHUB_SHA}"
           else
-            version="0.2.24-dev.${GITHUB_SHA::7}"
+            version="0.2.25-dev.${GITHUB_SHA::7}"
           fi
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             sha_tag="sha-${GITHUB_SHA}-${version}"

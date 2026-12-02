@@ -26,8 +26,8 @@ import (
 const (
 	maxResponseBytes       = 8 << 20
 	maxDownloadBytes       = 64 << 20
-	providerUserAgent      = "SubtitleHub/0.2.24"
-	openSubtitlesUserAgent = "SubtitleHub v0.2.24"
+	providerUserAgent      = "SubtitleHub/0.2.25"
+	openSubtitlesUserAgent = "SubtitleHub v0.2.25"
 )
 
 type Provider interface {
