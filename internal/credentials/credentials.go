@@ -245,3 +245,25 @@ func ValidateBackupKeyVersions(manifestPath, keyringPath string) error {
 	}
 	return nil
 }
+
+func IsEncryptedValue(value string) bool { return strings.HasPrefix(value,envelopePrefix) }
+func IsPlaintextValue(value string) bool { return value!="" && !IsEncryptedValue(value) }
+func (m *Manager) SealProxyURL(value string) (string,error) {
+	if value=="" { return "",nil }
+	return m.seal("settings","proxy_url",value)
+}
+func (m *Manager) OpenProxyURL(value string) (string,error) {
+	if value=="" { return "",nil }
+	return m.open("settings","proxy_url",value)
+}
+func (m *Manager) RequiredKeyIDsForState(state model.State) []string {
+	set:=make(map[string]bool)
+	for _,id:=range m.RequiredKeyIDs(state.Providers){set[id]=true}
+	if IsEncryptedValue(state.Settings.ProxyURL) {
+		parts:=strings.Split(state.Settings.ProxyURL,":")
+		if len(parts)==5 { set[parts[2]]=true }
+	}
+	result:=make([]string,0,len(set))
+	for id:=range set { result=append(result,id) }
+	return result
+}

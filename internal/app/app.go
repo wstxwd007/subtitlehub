@@ -120,8 +120,8 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 		return nil, fmt.Errorf("unsupported application state version %d", state.Version)
 	}
 	keyPath := filepath.Join(dataDir, "provider-keys.json")
-	hasEncryptedCredentials := exists && credentials.ContainsEncrypted(state.Providers)
-	hasPlaintextCredentials := exists && credentials.ContainsPlaintext(state.Providers)
+	hasEncryptedCredentials := exists && (credentials.ContainsEncrypted(state.Providers) || credentials.IsEncryptedValue(state.Settings.ProxyURL))
+	hasPlaintextCredentials := exists && (credentials.ContainsPlaintext(state.Providers) || credentials.IsPlaintextValue(state.Settings.ProxyURL))
 	var keyManager *credentials.Manager
 	// If encrypted values already exist, validate their keyring before doing
 	// anything that could change durable state. Never synthesize a replacement.
@@ -137,7 +137,7 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 			return nil, fmt.Errorf("backup state before migration: %w", err)
 		}
 		requiredKeyIDs := []string{}
-		if keyManager != nil { requiredKeyIDs = keyManager.RequiredKeyIDs(state.Providers) }
+		if keyManager != nil { requiredKeyIDs = keyManager.RequiredKeyIDs(state.Providers); if credentials.IsEncryptedValue(state.Settings.ProxyURL) { requiredKeyIDs = append(requiredKeyIDs, keyManager.RequiredKeyIDsForState(state)[len(keyManager.RequiredKeyIDs(state.Providers)): ]...) } }
 		manifest := struct {
 			FormatVersion int `json:"format_version"`
 			StateVersion int `json:"state_version"`
@@ -165,6 +165,8 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 			database.Close()
 			return nil, fmt.Errorf("decrypt provider credentials: %w", err)
 		}
+		state.Settings.ProxyURL, err = keyManager.OpenProxyURL(state.Settings.ProxyURL)
+		if err != nil { database.Close(); return nil, fmt.Errorf("decrypt proxy credentials: %w",err) }
 		state = migrateState(state)
 	} else {
 		state = defaultState()
@@ -1572,6 +1574,8 @@ func (a *App) saveState(state model.State) error {
 	sealed, err := a.credentialKeys.Seal(state.Providers)
 	if err != nil { return fmt.Errorf("encrypt provider credentials: %w", err) }
 	state.Providers = sealed
+	state.Settings.ProxyURL, err = a.credentialKeys.SealProxyURL(state.Settings.ProxyURL)
+	if err != nil { return fmt.Errorf("encrypt proxy credentials: %w",err) }
 	return a.store.Save(state)
 }
 
@@ -1614,7 +1618,7 @@ func (a *App) BackupTo(destination string) error {
 		StateVersion int `json:"state_version"`
 		RequiredKeyIDs []string `json:"required_key_ids"`
 		PlaintextCredentials bool `json:"plaintext_credentials"`
-	}{1, durable.Version, a.credentialKeys.RequiredKeyIDs(durable.Providers), a.credentialKeys.HasPlaintext(durable.Providers)}
+	}{1, durable.Version, a.credentialKeys.RequiredKeyIDsForState(durable), a.credentialKeys.HasPlaintext(durable.Providers) || credentials.IsPlaintextValue(durable.Settings.ProxyURL)}
 	data, err := json.Marshal(manifest)
 	if err != nil { _ = os.Remove(destination); return err }
 	if err := atomicWrite(destination+".manifest.json", data, 0o600); err != nil {
