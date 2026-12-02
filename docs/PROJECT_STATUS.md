@@ -4,7 +4,7 @@
 
 ## 当前版本与交付形态
 
-- 应用版本：**v0.2.24**（README、前端 package metadata 与 Dockerfile 默认 APP_VERSION 一致）。
+- 开发目标：**v0.2.25 Candidate**；当前仍在 Draft PR #49 验证，尚未正式发布。
 - 产品：面向 NAS 的自托管字幕聚合、匹配、下载与本地字幕管理服务。
 - 镜像：`wstxwd007/subtitlehub`，多架构 `linux/amd64`、`linux/arm64`。
 - 持久化：SQLite（WAL）与独立媒体索引快照；容器升级通常保留 `/data`。
