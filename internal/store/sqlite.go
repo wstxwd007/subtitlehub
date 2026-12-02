@@ -460,3 +460,95 @@ func RestoreDatabase(databasePath, backupPath string) error {
 	closed := &Store{path: databasePath}
 	return closed.RestoreFromBackup(backupPath)
 }
+
+
+func BackupDatabaseOnline(sourcePath, destination string) (model.State, error) {
+	var empty model.State
+	source, err := filepath.Abs(sourcePath)
+	if err != nil { return empty, fmt.Errorf("resolve sqlite source: %w",err) }
+	target, err := filepath.Abs(destination)
+	if err != nil { return empty, fmt.Errorf("resolve backup destination: %w",err) }
+	if source==target { return empty, errors.New("backup destination must differ from source database") }
+	if _,err:=os.Stat(source);err!=nil{return empty,fmt.Errorf("inspect sqlite source: %w",err)}
+	if _,err:=os.Lstat(target);err==nil{return empty,errors.New("backup destination already exists")}else if !os.IsNotExist(err){return empty,err}
+	if err:=os.MkdirAll(filepath.Dir(target),0o700);err!=nil{return empty,fmt.Errorf("create backup directory: %w",err)}
+	tmp,err:=os.CreateTemp(filepath.Dir(target),".subtitlehub-online-backup-*.db")
+	if err!=nil{return empty,fmt.Errorf("create backup staging file: %w",err)}
+	tmpPath:=tmp.Name()
+	if err:=tmp.Chmod(0o600);err!=nil{tmp.Close();os.Remove(tmpPath);return empty,err}
+	if err:=tmp.Close();err!=nil{os.Remove(tmpPath);return empty,err}
+	defer os.Remove(tmpPath)
+
+	sourceName:=C.CString(source);defer C.free(unsafe.Pointer(sourceName))
+	var sourceDB *C.sqlite3
+	if rc:=C.sqlite3_open_v2(sourceName,&sourceDB,sqliteOpenReadOnly,nil);rc!=sqliteOK{
+		if sourceDB!=nil{_ = C.sqlite3_close(sourceDB)}
+		return empty,fmt.Errorf("open online backup source: sqlite code %d",int(rc))
+	}
+	defer C.sqlite3_close(sourceDB)
+
+	targetName:=C.CString(tmpPath);defer C.free(unsafe.Pointer(targetName))
+	var targetDB *C.sqlite3
+	if rc:=C.sqlite3_open_v2(targetName,&targetDB,sqliteOpenReadWrite|sqliteOpenCreate,nil);rc!=sqliteOK{
+		if targetDB!=nil{_ = C.sqlite3_close(targetDB)}
+		return empty,fmt.Errorf("open backup staging database: sqlite code %d",int(rc))
+	}
+	backup:=C.sqlite3_backup_init(targetDB,C.CString("main"),sourceDB,C.CString("main"))
+	if backup==nil{
+		message:=C.GoString(C.sqlite3_errmsg(targetDB));_ = C.sqlite3_close(targetDB)
+		return empty,fmt.Errorf("initialize online SQLite backup: %s",message)
+	}
+	var backupErr error
+	deadline:=time.Now().Add(10*time.Second)
+	for{
+		rc:=int(C.sqlite3_backup_step(backup,128))
+		switch rc{
+		case sqliteDone: goto finishOnlineBackup
+		case sqliteOK: deadline=time.Now().Add(10*time.Second)
+		case sqliteBusy,sqliteLocked:
+			if time.Now().After(deadline){backupErr=errors.New("online SQLite backup remained busy");goto finishOnlineBackup}
+			time.Sleep(10*time.Millisecond)
+		default: backupErr=fmt.Errorf("copy online SQLite backup pages: sqlite code %d",rc);goto finishOnlineBackup
+		}
+	}
+finishOnlineBackup:
+	finishRC:=int(C.sqlite3_backup_finish(backup))
+	closeRC:=int(C.sqlite3_close(targetDB))
+	if backupErr!=nil{return empty,backupErr}
+	if finishRC!=sqliteOK{return empty,fmt.Errorf("finish online SQLite backup: sqlite code %d",finishRC)}
+	if closeRC!=sqliteOK{return empty,fmt.Errorf("close online backup staging database: sqlite code %d",closeRC)}
+	if err:=os.Chmod(tmpPath,0o600);err!=nil{return empty,err}
+	file,err:=os.OpenFile(tmpPath,os.O_RDONLY,0);if err!=nil{return empty,err}
+	if err:=file.Sync();err!=nil{file.Close();return empty,err}
+	if err:=file.Close();err!=nil{return empty,err}
+	if err:=os.Rename(tmpPath,target);err!=nil{return empty,fmt.Errorf("publish backup file: %w",err)}
+	dir,err:=os.Open(filepath.Dir(target));if err!=nil{os.Remove(target);return empty,err}
+	if err:=dir.Sync();err!=nil{dir.Close();os.Remove(target);return empty,err}
+	dir.Close()
+	state,err:=readStateFromDatabase(target)
+	if err!=nil{os.Remove(target);return empty,fmt.Errorf("validate online backup state: %w",err)}
+	return state,nil
+}
+
+func readStateFromDatabase(path string) (model.State,error) {
+	var state model.State
+	name:=C.CString(path);defer C.free(unsafe.Pointer(name))
+	var db *C.sqlite3
+	if rc:=C.sqlite3_open_v2(name,&db,sqliteOpenReadOnly,nil);rc!=sqliteOK{
+		if db!=nil{_ = C.sqlite3_close(db)}
+		return state,fmt.Errorf("open backup for validation: sqlite code %d",int(rc))
+	}
+	defer C.sqlite3_close(db)
+	query:=C.CString("SELECT data FROM app_state WHERE id = 1");defer C.free(unsafe.Pointer(query))
+	var stmt *C.sqlite3_stmt
+	if rc:=C.sqlite3_prepare_v2(db,query,-1,&stmt,nil);rc!=sqliteOK{return state,errors.New("backup has no compatible application state table")}
+	rc:=int(C.sqlite3_step(stmt))
+	if rc!=sqliteRow{C.sqlite3_finalize(stmt);return state,errors.New("backup has no application state row")}
+	value:=C.sqlite3_column_text(stmt,0)
+	if value==nil{C.sqlite3_finalize(stmt);return state,errors.New("backup application state is null")}
+	decodeErr:=json.Unmarshal([]byte(C.GoString((*C.char)(unsafe.Pointer(value)))),&state)
+	C.sqlite3_finalize(stmt)
+	if decodeErr!=nil{return state,fmt.Errorf("decode backup application state: %w",decodeErr)}
+	if state.Version<0||state.Version>model.StateVersion{return state,fmt.Errorf("unsupported backup state version %d",state.Version)}
+	return state,nil
+}
