@@ -99,10 +99,10 @@ func TestOpenSubtitlesStandardTransportHeadersAnd401Relogin(t *testing.T) {
 }
 
 func TestProviderUserAgentsUseCurrentVersion(t *testing.T) {
-	if providerUserAgent != "SubtitleHub/0.2.24" {
+	if providerUserAgent != "SubtitleHub/0.2.25" {
 		t.Fatalf("standard Provider User-Agent = %q", providerUserAgent)
 	}
-	if openSubtitlesUserAgent != "SubtitleHub v0.2.24" {
+	if openSubtitlesUserAgent != "SubtitleHub v0.2.25" {
 		t.Fatalf("OpenSubtitles User-Agent = %q", openSubtitlesUserAgent)
 	}
 	if subHDUserAgent != "SubtitleHub/0.2.24 (+self-hosted personal subtitle manager)" {

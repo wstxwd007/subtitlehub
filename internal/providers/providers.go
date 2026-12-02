@@ -714,7 +714,7 @@ func friendlyASSRTErrorFor(providerID, providerName string, err error) error {
 			providerID, "请求", fmt.Sprintf("%s 服务暂时不可用（HTTP %d）", providerName, statusCode), err,
 		)
 	}
-	slog.Warn("ASSRT provider request failed", "provider", providerID, "operation", "请求", "error", err)
+	slog.Warn("ASSRT provider request failed", "provider", providerID, "operation", "请求", "error_type", fmt.Sprintf("%T", err))
 	switch {
 	case statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden:
 		return newProviderFailure(providerID, "请求", providerName+" Token 鉴权失败，请检查字幕源设置", err)
