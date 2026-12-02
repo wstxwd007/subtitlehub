@@ -346,6 +346,13 @@ func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clear
 			continue
 		}
 		if providerSettings.Custom[index].Type != previous.Type {
+			// A protocol change invalidates every credential from the previous
+			// provider type. Do not trust secret fields echoed by a stale or
+			// full-configuration client when the type changes.
+			providerSettings.Custom[index].Cookie = ""
+			providerSettings.Custom[index].Token = ""
+			providerSettings.Custom[index].APIKey = ""
+			providerSettings.Custom[index].Password = ""
 			continue
 		}
 		if providerSettings.Custom[index].Cookie == "" && !isCleared(providerSettings.Custom[index].ID+".cookie") {
