@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"strconv"
 
 	"github.com/wstxwd007/subtitlehub/internal/model"
 )
@@ -99,6 +100,10 @@ func (m *Manager) Rotate() error {
 func (m *Manager) Seal(settings model.ProviderSettings) (model.ProviderSettings, error) {
 	settings.Custom = append([]model.CustomProviderSettings(nil), settings.Custom...)
 	var err error
+	settings.OpenSubtitles.BaseURL, err = m.seal("opensubtitles", "base_url", settings.OpenSubtitles.BaseURL); if err != nil { return settings, err }
+	settings.ASSRT.BaseURL, err = m.seal("assrt", "base_url", settings.ASSRT.BaseURL); if err != nil { return settings, err }
+	settings.SubHD.BaseURL, err = m.seal("subhd", "base_url", settings.SubHD.BaseURL); if err != nil { return settings, err }
+	for i := range settings.SubHD.MirrorURLs { settings.SubHD.MirrorURLs[i], err = m.seal("subhd", "mirror_url_"+strconv.Itoa(i), settings.SubHD.MirrorURLs[i]); if err != nil { return settings, err } }
 	settings.OpenSubtitles.Username, err = m.seal("opensubtitles", "username", settings.OpenSubtitles.Username); if err != nil { return settings, err }
 	settings.OpenSubtitles.APIKey, err = m.seal("opensubtitles", "api_key", settings.OpenSubtitles.APIKey); if err != nil { return settings, err }
 	settings.OpenSubtitles.Password, err = m.seal("opensubtitles", "password", settings.OpenSubtitles.Password); if err != nil { return settings, err }
@@ -106,6 +111,8 @@ func (m *Manager) Seal(settings model.ProviderSettings) (model.ProviderSettings,
 	settings.SubHD.Cookie, err = m.seal("subhd", "cookie", settings.SubHD.Cookie); if err != nil { return settings, err }
 	for i := range settings.Custom {
 		id := settings.Custom[i].ID
+		settings.Custom[i].BaseURL, err = m.seal(id, "base_url", settings.Custom[i].BaseURL); if err != nil { return settings, err }
+		for j := range settings.Custom[i].MirrorURLs { settings.Custom[i].MirrorURLs[j], err = m.seal(id, "mirror_url_"+strconv.Itoa(j), settings.Custom[i].MirrorURLs[j]); if err != nil { return settings, err } }
 		for _, field := range []struct{ name string; value *string }{
 			{"cookie", &settings.Custom[i].Cookie}, {"token", &settings.Custom[i].Token},
 			{"api_key", &settings.Custom[i].APIKey}, {"username", &settings.Custom[i].Username}, {"password", &settings.Custom[i].Password},
@@ -120,6 +127,10 @@ func (m *Manager) Seal(settings model.ProviderSettings) (model.ProviderSettings,
 func (m *Manager) OpenSettings(settings model.ProviderSettings) (model.ProviderSettings, error) {
 	settings.Custom = append([]model.CustomProviderSettings(nil), settings.Custom...)
 	var err error
+	settings.OpenSubtitles.BaseURL, err = m.open("opensubtitles", "base_url", settings.OpenSubtitles.BaseURL); if err != nil { return settings, err }
+	settings.ASSRT.BaseURL, err = m.open("assrt", "base_url", settings.ASSRT.BaseURL); if err != nil { return settings, err }
+	settings.SubHD.BaseURL, err = m.open("subhd", "base_url", settings.SubHD.BaseURL); if err != nil { return settings, err }
+	for i := range settings.SubHD.MirrorURLs { settings.SubHD.MirrorURLs[i], err = m.open("subhd", "mirror_url_"+strconv.Itoa(i), settings.SubHD.MirrorURLs[i]); if err != nil { return settings, err } }
 	settings.OpenSubtitles.Username, err = m.open("opensubtitles", "username", settings.OpenSubtitles.Username); if err != nil { return settings, err }
 	settings.OpenSubtitles.APIKey, err = m.open("opensubtitles", "api_key", settings.OpenSubtitles.APIKey); if err != nil { return settings, err }
 	settings.OpenSubtitles.Password, err = m.open("opensubtitles", "password", settings.OpenSubtitles.Password); if err != nil { return settings, err }
@@ -127,6 +138,8 @@ func (m *Manager) OpenSettings(settings model.ProviderSettings) (model.ProviderS
 	settings.SubHD.Cookie, err = m.open("subhd", "cookie", settings.SubHD.Cookie); if err != nil { return settings, err }
 	for i := range settings.Custom {
 		id := settings.Custom[i].ID
+		settings.Custom[i].BaseURL, err = m.open(id, "base_url", settings.Custom[i].BaseURL); if err != nil { return settings, err }
+		for j := range settings.Custom[i].MirrorURLs { settings.Custom[i].MirrorURLs[j], err = m.open(id, "mirror_url_"+strconv.Itoa(j), settings.Custom[i].MirrorURLs[j]); if err != nil { return settings, err } }
 		for _, field := range []struct{ name string; value *string }{
 			{"cookie", &settings.Custom[i].Cookie}, {"token", &settings.Custom[i].Token},
 			{"api_key", &settings.Custom[i].APIKey}, {"username", &settings.Custom[i].Username}, {"password", &settings.Custom[i].Password},
@@ -160,7 +173,7 @@ func (m *Manager) RequiredKeyIDs(settings model.ProviderSettings) []string {
 	return result
 }
 func providerValues(s model.ProviderSettings) []string {
-	values := []string{s.OpenSubtitles.Username,s.OpenSubtitles.APIKey,s.OpenSubtitles.Password,s.ASSRT.Token,s.SubHD.Cookie}
+	values := []string{s.OpenSubtitles.BaseURL,s.ASSRT.BaseURL,s.SubHD.BaseURL,s.OpenSubtitles.Username,s.OpenSubtitles.APIKey,s.OpenSubtitles.Password,s.ASSRT.Token,s.SubHD.Cookie}
 	for _, p := range s.Custom { values=append(values,p.Cookie,p.Token,p.APIKey,p.Username,p.Password) }
 	return values
 }
