@@ -112,34 +112,36 @@ func TestBackupToRemovesPartialFileWhenStoreIsClosed(t *testing.T) {
 	}
 }
 
-func TestRestoreFromBackupRestoresLiveStoreWithoutReopeningProcess(t *testing.T) {
+func TestRestoreFromBackupRequiresClosedStoreAndRestoresOffline(t *testing.T) {
 	root := t.TempDir()
 	databasePath := filepath.Join(root, "active.db")
 	active, err := Open(databasePath)
 	if err != nil { t.Fatal(err) }
-	defer active.Close()
-
 	original := model.State{Version:model.StateVersion, Settings:model.Settings{SubtitleLanguageTag:"zh-CN", ScanIntervalMinutes:30}}
 	if err := active.Save(original); err != nil { t.Fatal(err) }
 	backupPath := filepath.Join(root, "backup.db")
 	if err := active.BackupTo(backupPath); err != nil { t.Fatal(err) }
-
 	changed := model.State{Version:model.StateVersion, Settings:model.Settings{SubtitleLanguageTag:"en-US", ScanIntervalMinutes:90}}
 	if err := active.Save(changed); err != nil { t.Fatal(err) }
-	if err := active.RestoreFromBackup(backupPath); err != nil { t.Fatalf("restore backup: %v", err) }
-	got, found, err := active.Load()
+	if err := active.RestoreFromBackup(backupPath); err == nil { t.Fatal("restore while database is open was accepted") }
+	if err := active.Close(); err != nil { t.Fatal(err) }
+	if err := active.RestoreFromBackup(backupPath); err != nil { t.Fatalf("offline restore: %v", err) }
+
+	reopened, err := Open(databasePath)
 	if err != nil { t.Fatal(err) }
-	if !found || !reflect.DeepEqual(got, original) {
-		t.Fatalf("restored state mismatch: found=%v got=%#v want=%#v", found, got, original)
-	}
-	// The same open Store remains usable after restore; a subsequent write
-	// must target the restored live database, not an orphaned old file.
-	changed.Settings.SubtitleLanguageTag = "ja-JP"
-	if err := active.Save(changed); err != nil { t.Fatalf("write after restore: %v", err) }
-	got, found, err = active.Load()
-	if err != nil || !found || got.Settings.SubtitleLanguageTag != "ja-JP" {
-		t.Fatalf("live store unusable after restore: found=%v state=%#v err=%v", found, got, err)
-	}
+	defer reopened.Close()
+	got, found, err := reopened.Load()
+	if err != nil { t.Fatal(err) }
+	if !found || !reflect.DeepEqual(got, original) { t.Fatalf("restored state mismatch: found=%v got=%#v want=%#v",found,got,original) }
+}
+
+func TestStoreProcessLockPreventsConcurrentOpen(t *testing.T) {
+	path:=filepath.Join(t.TempDir(),"state.db")
+	first,err:=Open(path);if err!=nil{t.Fatal(err)}
+	if second,err:=Open(path);err==nil { second.Close(); first.Close(); t.Fatal("second process/store opened the same database concurrently") }
+	if err:=first.Close();err!=nil{t.Fatal(err)}
+	second,err:=Open(path);if err!=nil{t.Fatalf("database lock was not released: %v",err)}
+	second.Close()
 }
 
 func TestRestoreFromBackupRejectsCorruptAndInsecureSourcesWithoutChangingLiveState(t *testing.T) {
