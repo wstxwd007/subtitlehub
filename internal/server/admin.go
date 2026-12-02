@@ -36,7 +36,8 @@ type safeOpenSubtitlesSettings struct {
 	BaseURL string `json:"base_url"`
 	APIKey string `json:"-"`
 	APIKeyConfigured bool `json:"api_key_configured"`
-	Username string `json:"username"`
+	Username string `json:"-"`
+	UsernameConfigured bool `json:"username_configured"`
 	Password string `json:"-"`
 	PasswordConfigured bool `json:"password_configured"`
 }
@@ -75,7 +76,8 @@ type safeCustomProviderSettings struct {
 	TokenConfigured bool `json:"token_configured"`
 	APIKey string `json:"-"`
 	APIKeyConfigured bool `json:"api_key_configured"`
-	Username string `json:"username"`
+	Username string `json:"-"`
+	UsernameConfigured bool `json:"username_configured"`
 	Password string `json:"-"`
 	PasswordConfigured bool `json:"password_configured"`
 }
@@ -93,7 +95,7 @@ func toSafeConfigResponse(config app.Config) safeConfigResponse {
 			CookieConfigured: provider.Cookie != "", RequestIntervalSeconds: provider.RequestIntervalSeconds,
 			TimeoutSeconds: provider.TimeoutSeconds, CooldownSeconds: provider.CooldownSeconds,
 			TokenConfigured: provider.Token != "", APIKeyConfigured: provider.APIKey != "",
-			Username: provider.Username, PasswordConfigured: provider.Password != "",
+			UsernameConfigured: provider.Username != "", PasswordConfigured: provider.Password != "",
 		})
 	}
 	return safeConfigResponse{
@@ -101,7 +103,7 @@ func toSafeConfigResponse(config app.Config) safeConfigResponse {
 		Providers: safeProviderSettings{
 			OpenSubtitles: safeOpenSubtitlesSettings{
 				Enabled: providers.OpenSubtitles.Enabled, BaseURL: app.RedactURLSecrets(providers.OpenSubtitles.BaseURL),
-				APIKeyConfigured: providers.OpenSubtitles.APIKey != "", Username: providers.OpenSubtitles.Username,
+				APIKeyConfigured: providers.OpenSubtitles.APIKey != "", UsernameConfigured: providers.OpenSubtitles.Username != "",
 				PasswordConfigured: providers.OpenSubtitles.Password != "",
 			},
 			ASSRT: safeASSRTSettings{

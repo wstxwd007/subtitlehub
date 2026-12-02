@@ -19,7 +19,7 @@ func credentialStatus(settings model.ProviderSettings) []providerCredentialStatu
  result:=[]providerCredentialStatus{
   {ID:"subhd",Type:"subhd",Configured:map[string]bool{"cookie":strings.TrimSpace(settings.SubHD.Cookie)!=""}},
   {ID:"assrt",Type:"assrt",Configured:map[string]bool{"token":strings.TrimSpace(settings.ASSRT.Token)!=""}},
-  {ID:"opensubtitles",Type:"opensubtitles",Configured:map[string]bool{"api_key":strings.TrimSpace(settings.OpenSubtitles.APIKey)!="","password":strings.TrimSpace(settings.OpenSubtitles.Password)!=""}},
+  {ID:"opensubtitles",Type:"opensubtitles",Configured:map[string]bool{"api_key":strings.TrimSpace(settings.OpenSubtitles.APIKey)!="","username":strings.TrimSpace(settings.OpenSubtitles.Username)!="","password":strings.TrimSpace(settings.OpenSubtitles.Password)!=""}},
  }
  for _,provider:=range settings.Custom {
   fields:=make(map[string]bool)
@@ -28,6 +28,7 @@ func credentialStatus(settings model.ProviderSettings) []providerCredentialStatu
   case "assrt": fields["token"]=strings.TrimSpace(provider.Token)!=""
   case "opensubtitles":
    fields["api_key"]=strings.TrimSpace(provider.APIKey)!=""
+   fields["username"]=strings.TrimSpace(provider.Username)!=""
    fields["password"]=strings.TrimSpace(provider.Password)!=""
   }
   result=append(result,providerCredentialStatus{ID:provider.ID,Type:provider.Type,Configured:fields})
