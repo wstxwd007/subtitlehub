@@ -1571,15 +1571,20 @@ func (a *App) BackupTo(destination string) error {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if a.credentialKeys == nil { return errors.New("provider credential keyring is unavailable") }
-	sealed, err := a.credentialKeys.Seal(a.state.Providers)
+	// Read the exact durable row being snapshotted. During an interrupted key
+	// rotation the keyring may already contain a new current key while SQLite
+	// still uses the previous one; the manifest must describe the database,
+	// not a hypothetical re-encryption of the in-memory state.
+	durable, found, err := a.store.Load()
 	if err != nil { return err }
+	if !found { return errors.New("cannot back up a database without an application state row") }
 	if err := a.store.BackupTo(destination); err != nil { return err }
 	manifest := struct {
 		FormatVersion int `json:"format_version"`
 		StateVersion int `json:"state_version"`
 		RequiredKeyIDs []string `json:"required_key_ids"`
 		PlaintextCredentials bool `json:"plaintext_credentials"`
-	}{1, a.state.Version, a.credentialKeys.RequiredKeyIDs(sealed), false}
+	}{1, durable.Version, a.credentialKeys.RequiredKeyIDs(durable.Providers), a.credentialKeys.HasPlaintext(durable.Providers)}
 	data, err := json.Marshal(manifest)
 	if err != nil { _ = os.Remove(destination); return err }
 	if err := atomicWrite(destination+".manifest.json", data, 0o600); err != nil {

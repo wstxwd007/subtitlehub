@@ -98,6 +98,15 @@ func TestKeyRotationDatabaseFailureRemainsRecoverableAfterRestart(t *testing.T) 
 	application.persistStateFn = func(_ model.State) error { return errors.New("simulated sqlite write failure") }
 	if err := application.RotateProviderCredentialKey(); err == nil { t.Fatal("rotation unexpectedly succeeded with failed database persistence") }
 	if application.credentialKeys.CurrentKeyID() == oldID { t.Fatal("new key was not durably staged") }
+	backupPath := filepath.Join(root, "backups", "interrupted-rotation.db")
+	if err := application.BackupTo(backupPath); err != nil { t.Fatalf("backup during interrupted rotation: %v", err) }
+	manifestBytes, err := os.ReadFile(backupPath + ".manifest.json")
+	if err != nil { t.Fatal(err) }
+	var manifest struct { RequiredKeyIDs []string `json:"required_key_ids"` }
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil { t.Fatal(err) }
+	if len(manifest.RequiredKeyIDs) != 1 || manifest.RequiredKeyIDs[0] != oldID {
+		t.Fatalf("backup manifest does not reference durable old key version: %#v, old=%s", manifest.RequiredKeyIDs, oldID)
+	}
 	if err := application.Close(); err != nil { t.Fatal(err) }
 
 	restarted, err := Open(root, logger)
