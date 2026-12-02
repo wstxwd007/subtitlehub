@@ -305,9 +305,9 @@ func (a *App) UpdateProviderCredential(providerID, field, action, value string) 
 		if providerIDListed(config.Providers.Removed, providerID) { return errors.New("字幕源已移除") }
 		set(&config.Providers.ASSRT.Token)
 	case "opensubtitles":
-		if field != "api_key" && field != "password" { return errors.New("Provider 凭据字段无效") }
+		if field != "api_key" && field != "password" && field != "username" { return errors.New("Provider 凭据字段无效") }
 		if providerIDListed(config.Providers.Removed, providerID) { return errors.New("字幕源已移除") }
-		if field == "api_key" { set(&config.Providers.OpenSubtitles.APIKey) } else { set(&config.Providers.OpenSubtitles.Password) }
+		switch field { case "api_key": set(&config.Providers.OpenSubtitles.APIKey); case "password": set(&config.Providers.OpenSubtitles.Password); case "username": set(&config.Providers.OpenSubtitles.Username) }
 	default:
 		found := false
 		for index := range config.Providers.Custom {
@@ -322,8 +322,8 @@ func (a *App) UpdateProviderCredential(providerID, field, action, value string) 
 				if field != "token" { return errors.New("Provider 凭据字段无效") }
 				set(&provider.Token)
 			case "opensubtitles":
-				if field != "api_key" && field != "password" { return errors.New("Provider 凭据字段无效") }
-				if field == "api_key" { set(&provider.APIKey) } else { set(&provider.Password) }
+				if field != "api_key" && field != "password" && field != "username" { return errors.New("Provider 凭据字段无效") }
+				switch field { case "api_key": set(&provider.APIKey); case "password": set(&provider.Password); case "username": set(&provider.Username) }
 			default:
 				return errors.New("Provider 协议类型无效")
 			}
@@ -378,6 +378,9 @@ func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clear
 	if providerSettings.OpenSubtitles.APIKey == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.api_key") {
 		providerSettings.OpenSubtitles.APIKey = current.Providers.OpenSubtitles.APIKey
 	}
+	if providerSettings.OpenSubtitles.Username == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.username") {
+		providerSettings.OpenSubtitles.Username = current.Providers.OpenSubtitles.Username
+	}
 	if providerSettings.OpenSubtitles.Password == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.password") {
 		providerSettings.OpenSubtitles.Password = current.Providers.OpenSubtitles.Password
 	}
@@ -403,6 +406,7 @@ func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clear
 			providerSettings.Custom[index].Cookie = ""
 			providerSettings.Custom[index].Token = ""
 			providerSettings.Custom[index].APIKey = ""
+			providerSettings.Custom[index].Username = ""
 			providerSettings.Custom[index].Password = ""
 			continue
 		}
@@ -414,6 +418,9 @@ func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clear
 		}
 		if providerSettings.Custom[index].APIKey == "" && !isCleared(providerSettings.Custom[index].ID+".api_key") {
 			providerSettings.Custom[index].APIKey = previous.APIKey
+		}
+		if providerSettings.Custom[index].Username == "" && !isCleared(providerSettings.Custom[index].ID+".username") {
+			providerSettings.Custom[index].Username = previous.Username
 		}
 		if providerSettings.Custom[index].Password == "" && !isCleared(providerSettings.Custom[index].ID+".password") {
 			providerSettings.Custom[index].Password = previous.Password

@@ -98,6 +98,7 @@ func (m *Manager) Rotate() error {
 func (m *Manager) Seal(settings model.ProviderSettings) (model.ProviderSettings, error) {
 	settings.Custom = append([]model.CustomProviderSettings(nil), settings.Custom...)
 	var err error
+	settings.OpenSubtitles.Username, err = m.seal("opensubtitles", "username", settings.OpenSubtitles.Username); if err != nil { return settings, err }
 	settings.OpenSubtitles.APIKey, err = m.seal("opensubtitles", "api_key", settings.OpenSubtitles.APIKey); if err != nil { return settings, err }
 	settings.OpenSubtitles.Password, err = m.seal("opensubtitles", "password", settings.OpenSubtitles.Password); if err != nil { return settings, err }
 	settings.ASSRT.Token, err = m.seal("assrt", "token", settings.ASSRT.Token); if err != nil { return settings, err }
@@ -106,7 +107,7 @@ func (m *Manager) Seal(settings model.ProviderSettings) (model.ProviderSettings,
 		id := settings.Custom[i].ID
 		for _, field := range []struct{ name string; value *string }{
 			{"cookie", &settings.Custom[i].Cookie}, {"token", &settings.Custom[i].Token},
-			{"api_key", &settings.Custom[i].APIKey}, {"password", &settings.Custom[i].Password},
+			{"api_key", &settings.Custom[i].APIKey}, {"username", &settings.Custom[i].Username}, {"password", &settings.Custom[i].Password},
 		} {
 			*field.value, err = m.seal(id, field.name, *field.value)
 			if err != nil { return settings, err }
@@ -118,6 +119,7 @@ func (m *Manager) Seal(settings model.ProviderSettings) (model.ProviderSettings,
 func (m *Manager) OpenSettings(settings model.ProviderSettings) (model.ProviderSettings, error) {
 	settings.Custom = append([]model.CustomProviderSettings(nil), settings.Custom...)
 	var err error
+	settings.OpenSubtitles.Username, err = m.open("opensubtitles", "username", settings.OpenSubtitles.Username); if err != nil { return settings, err }
 	settings.OpenSubtitles.APIKey, err = m.open("opensubtitles", "api_key", settings.OpenSubtitles.APIKey); if err != nil { return settings, err }
 	settings.OpenSubtitles.Password, err = m.open("opensubtitles", "password", settings.OpenSubtitles.Password); if err != nil { return settings, err }
 	settings.ASSRT.Token, err = m.open("assrt", "token", settings.ASSRT.Token); if err != nil { return settings, err }
@@ -158,7 +160,7 @@ func (m *Manager) RequiredKeyIDs(settings model.ProviderSettings) []string {
 }
 func providerValues(s model.ProviderSettings) []string {
 	values := []string{s.OpenSubtitles.APIKey,s.OpenSubtitles.Password,s.ASSRT.Token,s.SubHD.Cookie}
-	for _, p := range s.Custom { values=append(values,p.Cookie,p.Token,p.APIKey,p.Password) }
+	for _, p := range s.Custom { values=append(values,p.Cookie,p.Token,p.APIKey,p.Username,p.Password) }
 	return values
 }
 
