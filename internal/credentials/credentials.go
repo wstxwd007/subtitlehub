@@ -232,6 +232,9 @@ func ContainsPlaintext(settings model.ProviderSettings) bool {
 }
 
 func ValidateBackupKeyVersions(manifestPath, keyringPath string) error {
+	info, err := os.Lstat(manifestPath)
+	if err != nil { return fmt.Errorf("inspect backup manifest: %w", err) }
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 { return errors.New("backup manifest must be a private regular file (0600 or stricter)") }
 	data, err := os.ReadFile(manifestPath)
 	if err != nil { return fmt.Errorf("read backup manifest: %w", err) }
 	var manifest struct {

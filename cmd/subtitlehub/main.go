@@ -103,6 +103,14 @@ func runAdminCommand(args []string) error {
  if operation=="restore" {
   if backupPath=="" { return errors.New("usage: subtitlehub admin restore --backup /data/backups/state.db [--data-dir /data]") }
   if err:=credentials.ValidateBackupKeyVersions(backupPath+".manifest.json",filepath.Join(dataDir,"provider-keys.json"));err!=nil{return fmt.Errorf("backup key-version validation failed; refusing restore: %w",err)}
+  restoredState,err:=store.ReadState(backupPath)
+  if err!=nil{return fmt.Errorf("backup integrity/state validation failed; refusing restore: %w",err)}
+  if credentials.ContainsEncrypted(restoredState.Providers)||credentials.IsEncryptedValue(restoredState.Settings.ProxyURL) {
+   keyManager,err:=credentials.Open(filepath.Join(dataDir,"provider-keys.json"),true)
+   if err!=nil{return fmt.Errorf("backup encryption key validation failed; refusing restore: %w",err)}
+   if _,err:=keyManager.OpenSettings(restoredState.Providers);err!=nil{return fmt.Errorf("backup Provider credential decryption failed; refusing restore: %w",err)}
+   if _,err:=keyManager.OpenProxyURL(restoredState.Settings.ProxyURL);err!=nil{return fmt.Errorf("backup proxy credential decryption failed; refusing restore: %w",err)}
+  }
   return store.RestoreDatabase(filepath.Join(dataDir,"subtitlehub.db"),backupPath)
  }
  if backupPath!="" { return errors.New("--backup is only valid with admin restore") }

@@ -562,3 +562,7 @@ func readStateFromDatabase(path string) (model.State,error) {
 	if state.Version<0||state.Version>model.StateVersion{return state,fmt.Errorf("unsupported backup state version %d",state.Version)}
 	return state,nil
 }
+
+func ReadState(databasePath string) (model.State,error) {
+	return readStateFromDatabase(databasePath)
+}
