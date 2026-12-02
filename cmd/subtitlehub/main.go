@@ -22,7 +22,7 @@ import (
  "golang.org/x/term"
 )
 
-var version = "0.2.24"
+var version = "0.2.25"
 
 func main() {
  if len(os.Args)>1 && os.Args[1]=="admin" {

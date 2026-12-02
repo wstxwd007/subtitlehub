@@ -10,7 +10,7 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run check && npm test
-ARG APP_VERSION=0.2.24
+ARG APP_VERSION=0.2.25
 ENV VITE_APP_VERSION=${APP_VERSION}
 RUN npm run build
 
@@ -27,7 +27,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go test ./...
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go vet ./...
-ARG APP_VERSION=0.2.24
+ARG APP_VERSION=0.2.25
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go build -trimpath \
       -ldflags="-s -w -X main.version=${APP_VERSION}" \
@@ -48,7 +48,7 @@ COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY scripts/healthcheck.sh /usr/local/bin/healthcheck.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh
 COPY --from=go-builder /out/subtitlehub /usr/local/bin/subtitlehub
-ARG APP_VERSION=0.2.24
+ARG APP_VERSION=0.2.25
 LABEL org.opencontainers.image.title="SubtitleHub" \
       org.opencontainers.image.version="${APP_VERSION}"
 ENV TZ=Asia/Shanghai \
