@@ -1555,6 +1555,9 @@ func (a *App) saveState(state model.State) error {
 // version. The database is committed with the new key before callers may
 // arrange retirement; a failed write therefore leaves all old data decryptable.
 func (a *App) RotateProviderCredentialKey() error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.closing.Load() { return errors.New("service is closing") }
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.credentialKeys == nil { return errors.New("provider credential keyring is unavailable") }
@@ -1568,6 +1571,9 @@ func (a *App) RotateProviderCredentialKey() error {
 // BackupTo creates a consistent database snapshot and a non-secret manifest
 // that records the exact key versions required to decrypt its credentials.
 func (a *App) BackupTo(destination string) error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.closing.Load() { return errors.New("service is closing") }
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if a.credentialKeys == nil { return errors.New("provider credential keyring is unavailable") }
