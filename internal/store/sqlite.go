@@ -89,6 +89,21 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
+	for _, candidate := range []string{path, path + "-wal", path + "-shm"} {
+		if info, statErr := os.Lstat(candidate); statErr == nil {
+			if !info.Mode().IsRegular() {
+				s.Close()
+				return nil, fmt.Errorf("sqlite file is not a regular file: %s", candidate)
+			}
+			if chmodErr := os.Chmod(candidate, 0o600); chmodErr != nil {
+				s.Close()
+				return nil, fmt.Errorf("secure sqlite file permissions: %w", chmodErr)
+			}
+		} else if !os.IsNotExist(statErr) {
+			s.Close()
+			return nil, fmt.Errorf("inspect sqlite file permissions: %w", statErr)
+		}
+	}
 	return s, nil
 }
 
