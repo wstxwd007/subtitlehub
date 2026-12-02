@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -433,7 +434,8 @@ func (m *Manager) openCircuit(providerID string, err error, openUntil time.Time,
 	}
 	current.Failures++
 	current.OpenUntil = openUntil
-	current.LastError = err.Error()
+	safeErr := m.redactError(err)
+	current.LastError = safeErr.Error()
 	current.Category = providerFailureCategory(err)
 	if current.Category == "" {
 		current.Category = "provider_failure"
@@ -451,7 +453,7 @@ func (m *Manager) openCircuit(providerID string, err error, openUntil time.Time,
 
 		logger.Warn("PROVIDER_FAILURE",
 			"provider", providerID, "operation", providerFailureOperation(err),
-			"category", current.Category, "message", err.Error(),
+			"category", current.Category, "message", safeErr.Error(),
 			"retry_at", openUntil, "consecutive_failures", current.Failures, "cause", cause,
 		)
 	}

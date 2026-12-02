@@ -367,7 +367,10 @@ func (m *Manager) providerStatus(ctx context.Context, provider Provider, check b
 		result := provider.Check(checkCtx)
 		cancel()
 		checkedAt := time.Now()
-		status = checkedProviderStatus(provider, result, checkedAt)
+		safeResult := result
+		safeResult.SearchErr = m.redactError(result.SearchErr)
+		safeResult.DownloadErr = m.redactError(result.DownloadErr)
+		status = checkedProviderStatus(provider, safeResult, checkedAt)
 		cached, cachedExists := m.cachedProviderStatus(provider.ID(), checkedAt)
 		// A connectivity/authentication probe must not erase a more
 		// authoritative result from the real download chain.
@@ -1620,8 +1623,8 @@ func sharesToken(a, b []string) bool {
 }
 
 
-var providerSecretAssignmentPattern = regexp.MustCompile(`(?i)(authorization|cookie|api[-_ ]?key|token|password|secret|credential)[\"']?\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|[^\\s,;&]+)`)
-var providerBearerPattern = regexp.MustCompile(`(?i)bearer\\s+[a-z0-9._~+/=-]+`)
+var providerSecretAssignmentPattern = regexp.MustCompile("(?i)(authorization|cookie|api[-_ ]?key|key|token|password|secret|credential)[\\\"']?\\s*[:=]\\s*(\\\"[^\\\"]*\\\"|'[^']*'|[^\\s,;&]+)")
+var providerBearerPattern = regexp.MustCompile("(?i)bearer\\s+[a-z0-9._~+/=-]+")
 
 type redactedProviderError struct { message string; cause error }
 func (e *redactedProviderError) Error() string { return e.message }
