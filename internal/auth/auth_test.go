@@ -37,3 +37,38 @@ func TestSessionCacheCapacityIsBounded(t *testing.T){
  manager.mu.Unlock()
  if _,_,err:=manager.Login("client","correct horse battery staple");!errors.Is(err,ErrSessionCapacity){t.Fatalf("expected session capacity rejection, got %v",err)}
 }
+
+func TestExpiredSessionsAndLoginAttemptsAreCleanedUp(t *testing.T) {
+	now:=time.Date(2026,12,2,0,0,0,0,time.UTC)
+	manager,err:=Open(filepath.Join(t.TempDir(),"admin.json"));if err!=nil{t.Fatal(err)}
+	manager.now=func()time.Time{return now}
+	if err:=manager.Initialize("correct horse battery staple");err!=nil{t.Fatal(err)}
+	token,_,err:=manager.Login("client","correct horse battery staple");if err!=nil{t.Fatal(err)}
+	now=now.Add(sessionLifetime+time.Second)
+	if manager.Validate(token){t.Fatal("expired session remained valid")}
+	manager.mu.Lock()
+	if len(manager.sessions)!=0{t.Fatalf("expired sessions were not cleaned up: %d",len(manager.sessions))}
+	manager.mu.Unlock()
+
+	for i:=0;i<loginLimit;i++{
+		if _,_,err:=manager.Login("rate-limited-client","wrong password");!errors.Is(err,ErrInvalidCredentials){t.Fatalf("attempt %d returned %v",i+1,err)}
+	}
+	if _,_,err:=manager.Login("rate-limited-client","correct horse battery staple");!errors.Is(err,ErrRateLimited){t.Fatalf("expected login rate limit, got %v",err)}
+	now=now.Add(loginWindow+time.Second)
+	if _,_,err:=manager.Login("rate-limited-client","correct horse battery staple");err!=nil{t.Fatalf("login limit did not reset after its window: %v",err)}
+}
+
+func TestLoginAttemptClientCacheRemainsBounded(t *testing.T) {
+	now:=time.Date(2026,12,2,0,0,0,0,time.UTC)
+	manager,err:=Open(filepath.Join(t.TempDir(),"admin.json"));if err!=nil{t.Fatal(err)}
+	manager.now=func()time.Time{return now}
+	if err:=manager.Initialize("correct horse battery staple");err!=nil{t.Fatal(err)}
+	manager.mu.Lock()
+	for i:=0;i<maxLoginClients;i++{manager.attempts[fmt.Sprintf("client-%d",i)]=loginAttempt{StartedAt:now,Count:1}}
+	manager.mu.Unlock()
+	if _,_,err:=manager.Login("new-client","wrong password");!errors.Is(err,ErrInvalidCredentials){t.Fatalf("unexpected login result: %v",err)}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if len(manager.attempts)>maxLoginClients{t.Fatalf("login attempt cache grew beyond bound: %d",len(manager.attempts))}
+	if _,ok:=manager.attempts["new-client"];!ok{t.Fatal("new client attempt was not tracked after bounded eviction")}
+}
