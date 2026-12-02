@@ -26,6 +26,22 @@ v0.2.24 仅提供同源 Web 管理 API。网易爆米花/ASSRT 客户端兼容�
 
 Provider 检测失败时，`search_message`、`download_message` 等能力字段返回脱敏后的具体原因，例如 TLS 证书、DNS、连接或超时诊断；汇总 `message` 继续表达整体状态，不保证与能力字段完全相同。
 
+## v0.2.25 开发分支：配置和凭据接口
+
+本节适用于 Module C 修订后的开发源码，尚未取得正式 Candidate 验收。
+
+- `GET /api/admin/config` 返回 `revision`、公开设置、脱敏地址和 `*_configured` 状态；URL 中的 UserInfo、已识别的敏感 Query 参数和 Fragment 从展示值移除，不再产生可误写入的 `[REDACTED]` 占位符。
+- `PUT /api/admin/config` 只接受 `revision`、`settings` 和 `providers` 的普通配置字段（完整公开配置）。不接受 GET 对象中的 `*_configured`、`proxy_credentials_configured` 或任何 Provider 凭据字段。旧客户端必须先升级到同版本前端。
+- 普通保存保持同一 Provider 类型及网络 Origin 下的现有字段凭据；类型、协议、主机、端口或备用地址 Origin 集合发生变化时，旧凭据不再继承。URL 内凭据只在原公开 URL 不变或同 Origin、同路径的公开 Query 编辑中保留。备用地址只按唯一公开地址匹配，不能按数组下标继承。删除 Provider、停用代理（空代理地址）属于显式删除配置。
+- `GET /api/admin/providers/credentials` 返回同一快照的 `revision` 与凭据配置状态。`PUT /api/admin/providers/{id}/credentials` 接收 `revision`、`field`、`action`（`replace` 或 `clear`）、`value`（替换时必填，清除时不提交）。普通保存表示 Keep；两种显式操作与普通保存统一检查 Revision，过期请求返回 HTTP 409。
+- 字段：SubHD `cookie`；ASSRT `token`；OpenSubtitles `api_key`、`username`、`password`；对应类型的自定义 Provider 使用相同字段。另支持 `base_url` 和 `mirror_url_N`（从 0 开始，按当前 Revision）；特殊 ID `@proxy` 的字段 `url` 操作代理 URL 凭据。
+- URL 凭据必须先保存公开地址，然后提交包含真实凭据的完整 URL，公开地址须与已保存地址一致。清除 URL 凭据保留公开地址。主地址和代理提供独立前端操作；备用地址 URL 凭据可通过专用 API 操作。任意不受识别规则覆盖的 URL 路径或参数可能包含敏感信息，不应把秘密编码在普通地址字段中。
+- 所有更新在持久化成功后才替换运行时 Provider Manager；失败不推进 Revision。
+
+## v0.2.25 R3 首次管理员初始化
+
+`GET /api/auth/status` 返回 `initialized`、`setup_available`、`authenticated` 与当前有效会话的 `csrf_token`，不返回激活码或摘要。`POST /api/auth/setup` 仅接受同源 `Origin` 和 JSON（最大 8192 字节），字段为 `code`、`password`、`confirm_password`，成功返回 `data.initialized=true`，不创建会话；随后使用普通登录接口。无效码返回 401，过期、尝试上限、已有账户或未启用返回 409，密码或 JSON 无效返回 400，错误 Content-Type 返回 415，跨来源返回 403，持久化失败返回 500。激活码只能从本地容器启动日志获取，不能通过 HTTP 刷新。详见 [ADMIN_AUTH.md](ADMIN_AUTH.md)。
+
 ## 通用响应
 
 成功：

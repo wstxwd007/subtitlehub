@@ -4,7 +4,7 @@
 
 SubtitleHub 是一个面向 NAS 的自托管字幕聚合与自动管理服务。它读取已挂载的电影、电视剧和动漫目录，识别现有外挂/可选择的内嵌字幕，并通过 SubHD、ASSRT 或 OpenSubtitles 搜索、评分和保存中文字幕。
 
-当前版本：**v0.2.24**
+当前开发目标：**v0.2.25 Candidate**（尚未正式发布）
 
 ## v0.2.24 BDMV 逻辑电影与匹配证据收口
 
@@ -307,9 +307,9 @@ docker buildx build \
   --builder subtitlehub-lts \
   --progress=plain \
   --network=host \
-  --build-arg APP_VERSION=0.2.24 \
+  --build-arg APP_VERSION=0.2.25-candidate \
   --load \
-  -t wstxwd007/subtitlehub:0.2.24 \
+  -t wstxwd007/subtitlehub:0.2.25-candidate \
   -t wstxwd007/subtitlehub:latest .
 ~~~
 
@@ -336,7 +336,7 @@ time sh scripts/docker-fast.sh
 
 脚本会打印前置门禁提示，使用 `wstxwd007/subtitlehub-builder:node24-go1.26-v1` 在容器内重新执行 `npm ci`、fresh Vite production build 和 Go 1.26 CGO production build；不会调用宿主 Node/npm/Go。最终二进制临时写入 `.build/subtitlehub`，随后 `Dockerfile.fast` 通过 `DOCKER_BUILDKIT=0` 仅组装 Alpine runtime、运行依赖、用户/组、入口、健康检查和当前二进制。成功或失败退出时都会清理 `.build`、`web/node_modules` 和 `web/.svelte-kit`，保留本次正式生成的 `internal/webui/dist`。
 
-可用环境变量覆盖 `APP_VERSION`、`IMAGE` 和 `BUILDER_IMAGE`，例如 `APP_VERSION=0.2.24 IMAGE=wstxwd007/subtitlehub:0.2.24 sh scripts/docker-fast.sh`。默认值已经对应当前 v0.2.24 和专用 Builder，不需要复杂参数。
+可用环境变量覆盖 `APP_VERSION`、`IMAGE` 和 `BUILDER_IMAGE`，例如 `APP_VERSION=0.2.25-candidate IMAGE=wstxwd007/subtitlehub:0.2.25-candidate sh scripts/docker-fast.sh`。默认值已经对应当前 v0.2.25 和专用 Builder，不需要复杂参数。
 
 该路径不会重复运行前端检查/测试、Go test 或 `go vet`，因此不能替代 `make verify` 或正式 Dockerfile 的独立门禁。它依赖可选的私人 Builder，仅用于 NAS/local 测试和候选镜像；正式发布仍以完整 BuildKit Dockerfile 为准。
 
@@ -402,6 +402,8 @@ docker run -d \
 ~~~
 
 ## 首次配置
+
+v0.2.25 R3 首次部署时，无须 SSH：在 Portainer 容器 Logs 中找到最新的 `SUBTITLEHUB_SETUP_CODE=`，打开网页初始化向导，输入等号后的 48 位激活码并设置至少 12 个字符的管理员密码。完成后正常登录。激活码 30 分钟有效，错误尝试 10 次后须在本地重启容器；已有管理员账户不受影响。日志须保密；使用 `SUBTITLEHUB_WEB_SETUP=false` 可禁用网页初始化，保留本地 CLI。参见 [管理员认证与恢复](docs/ADMIN_AUTH.md)。
 
 1. 进入“服务设置”。
 2. 按需要启用 `SubHD Web`、ASSRT、OpenSubtitles。配置卡默认折叠，点击“编辑”展开；SubHD 通常不需要 Cookie，只有浏览器已完成站点验证时才填写。

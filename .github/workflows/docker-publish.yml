@@ -42,9 +42,9 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             version="${GITHUB_REF_NAME#v}"
           elif [[ "${GITHUB_REF}" == refs/tags/candidate-* ]]; then
-            version="0.2.24-candidate.${GITHUB_SHA}"
+            version="0.2.25-candidate.${GITHUB_SHA}"
           else
-            version="0.2.24-dev.${GITHUB_SHA::7}"
+            version="0.2.25-dev.${GITHUB_SHA::7}"
           fi
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             sha_tag="sha-${GITHUB_SHA}-${version}"
@@ -131,6 +131,8 @@ jobs:
           DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
         with:
           images: wstxwd007/subtitlehub
+          flavor: |
+            latest=false
           tags: |
             type=ref,event=branch
             type=ref,event=tag,enable=${{ steps.tag-policy.outputs.publish_tag_ref == 'true' }}
@@ -144,16 +146,14 @@ jobs:
           annotations: |
             org.opencontainers.image.version=${{ steps.version.outputs.value }}
 
-      - name: Verify manual dispatch cannot move release tags
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+      - name: Validate generated Docker tags before any image push
         env:
           DOCKER_TAGS: ${{ steps.meta.outputs.tags }}
+          SHA_TAG: ${{ steps.version.outputs.sha_tag }}
+          EXPECTED_VERSION: ${{ steps.version.outputs.value }}
         shell: bash
         run: |
-          if grep -Eq '(^|[[:space:]])wstxwd007/subtitlehub:(latest|[0-9]+\.[0-9]+(\.[0-9]+)?)$' <<<"$DOCKER_TAGS"; then
-            echo "Manual workflow_dispatch must not publish latest or semver release tags" >&2
-            exit 1
-          fi
+          bash scripts/validate-docker-publish-tags.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_SHA" "$SHA_TAG" "$EXPECTED_VERSION" <<<"$DOCKER_TAGS"
 
       - name: Report Actions cache usage
         continue-on-error: true
@@ -389,15 +389,27 @@ jobs:
           IMAGE: wstxwd007/subtitlehub
           SHA_TAG: ${{ steps.version.outputs.sha_tag }}
           PUBLISH_TAGS: ${{ steps.meta.outputs.tags }}
+          EXPECTED_VERSION: ${{ steps.version.outputs.value }}
         shell: bash
         run: |
           set -euo pipefail
+          bash scripts/validate-docker-publish-tags.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_SHA" "$SHA_TAG" "$EXPECTED_VERSION" <<<"$PUBLISH_TAGS"
+          resolve_digest() {
+            local ref="$1" output digest
+            if ! output="$(docker buildx imagetools inspect "$ref")"; then
+              echo "Unable to inspect $ref" >&2
+              return 1
+            fi
+            digest="$(awk '/^Digest:/ && !seen {print $2; seen=1}' <<<"$output")"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "Invalid index digest for $ref: $digest" >&2
+              return 1
+            fi
+            printf '%s\n' "$digest"
+          }
           source_ref="${IMAGE}:${SHA_TAG}"
-          digest="$(docker buildx imagetools inspect "$source_ref" | awk '/^Digest:/ {print $2; exit}')"
-          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Unable to resolve verified source image digest: $digest" >&2
-            exit 1
-          fi
+          digest="$(resolve_digest "$source_ref")"
+          echo "Verified source index: $digest"
           mapfile -t tags <<<"$PUBLISH_TAGS"
           promote_args=()
           for tag in "${tags[@]}"; do
@@ -409,7 +421,7 @@ jobs:
           fi
           for tag in "${tags[@]}"; do
             [[ -z "$tag" ]] && continue
-            actual="$(docker buildx imagetools inspect "$tag" | awk '/^Digest:/ {print $2; exit}')"
+            actual="$(resolve_digest "$tag")"
             if [[ "$actual" != "$digest" ]]; then
               echo "Promoted tag $tag does not resolve to verified digest $digest (got $actual)" >&2
               exit 1

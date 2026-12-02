@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/wstxwd007/subtitlehub/internal/credentials"
 	"github.com/wstxwd007/subtitlehub/internal/matcher"
 	"github.com/wstxwd007/subtitlehub/internal/model"
 	"github.com/wstxwd007/subtitlehub/internal/providers"
@@ -43,6 +44,7 @@ type App struct {
 	downloadsMu     sync.Mutex
 	state           model.State
 	store           *store.Store
+	credentialKeys  *credentials.Manager
 	persistStateFn  func(model.State) error // injectable persistence seam for failure-path regression tests
 	providers       *providers.Manager
 	processor       subtitle.Processor
@@ -59,6 +61,7 @@ type App struct {
 	mediaRefreshFullPending atomic.Bool
 	closing                 atomic.Bool
 	stateSaveCount          atomic.Uint64
+	configRevision          atomic.Uint64
 	wg              sync.WaitGroup
 	logger          *slog.Logger
 	mediaIndex      mediaIndexSnapshot
@@ -112,10 +115,61 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 		database.Close()
 		return nil, err
 	}
-	if !exists {
-		state = defaultState()
-	} else {
+	if exists && (state.Version < 0 || state.Version > model.StateVersion) {
+		database.Close()
+		return nil, fmt.Errorf("unsupported application state version %d", state.Version)
+	}
+	keyPath := filepath.Join(dataDir, "provider-keys.json")
+	hasEncryptedCredentials := exists && (credentials.ContainsEncrypted(state.Providers) || credentials.IsEncryptedValue(state.Settings.ProxyURL))
+	hasPlaintextCredentials := exists && (credentials.ContainsPlaintext(state.Providers) || credentials.IsPlaintextValue(state.Settings.ProxyURL))
+	var keyManager *credentials.Manager
+	// If encrypted values already exist, validate their keyring before doing
+	// anything that could change durable state. Never synthesize a replacement.
+	if hasEncryptedCredentials {
+		keyManager, err = credentials.Open(keyPath, true)
+		if err != nil { database.Close(); return nil, fmt.Errorf("provider credential encryption unavailable: %w", err) }
+	}
+	needsMigrationBackup := exists && (state.Version < model.StateVersion || hasPlaintextCredentials)
+	if needsMigrationBackup {
+		backupPath := filepath.Join(dataDir, "backups", fmt.Sprintf("pre-migration-%d.db", time.Now().UnixNano()))
+		if err := database.BackupTo(backupPath); err != nil {
+			database.Close()
+			return nil, fmt.Errorf("backup state before migration: %w", err)
+		}
+		requiredKeyIDs := []string{}
+		if keyManager != nil { requiredKeyIDs = keyManager.RequiredKeyIDsForState(state) }
+		manifest := struct {
+			FormatVersion int `json:"format_version"`
+			StateVersion int `json:"state_version"`
+			RequiredKeyIDs []string `json:"required_key_ids"`
+			PlaintextCredentials bool `json:"plaintext_credentials"`
+		}{1, state.Version, requiredKeyIDs, hasPlaintextCredentials}
+		data, marshalErr := json.Marshal(manifest)
+		if marshalErr != nil { _ = os.Remove(backupPath); database.Close(); return nil, marshalErr }
+		if writeErr := atomicWrite(backupPath+".manifest.json", data, 0o600); writeErr != nil {
+			_ = os.Remove(backupPath)
+			database.Close()
+			return nil, fmt.Errorf("write migration backup manifest: %w", writeErr)
+		}
+	}
+	if keyManager == nil {
+		keyManager, err = credentials.Open(keyPath, false)
+		if err != nil {
+			database.Close()
+			return nil, fmt.Errorf("provider credential encryption unavailable: %w", err)
+		}
+	}
+	if exists {
+		state.Providers, err = keyManager.OpenSettings(state.Providers)
+		if err != nil {
+			database.Close()
+			return nil, fmt.Errorf("decrypt provider credentials: %w", err)
+		}
+		state.Settings.ProxyURL, err = keyManager.OpenProxyURL(state.Settings.ProxyURL)
+		if err != nil { database.Close(); return nil, fmt.Errorf("decrypt proxy credentials: %w",err) }
 		state = migrateState(state)
+	} else {
+		state = defaultState()
 	}
 	// Counters describe only the current process' active or most recently
 	// completed scan. Keeping yesterday's values after a restart looked like
@@ -127,10 +181,11 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 		return nil, err
 	}
 	application := &App{
-		state: state, store: database, providers: manager, dataDir: dataDir,
+		state: state, store: database, credentialKeys: keyManager, providers: manager, dataDir: dataDir,
 		processor: subtitle.Processor{CacheDirectory: filepath.Join(dataDir, "cache"), Formats: state.Settings.PreferredFormats},
 		startedAt: time.Now(), logger: logger,
 	}
+	application.configRevision.Store(1)
 	application.loadMediaIndex()
 	if err := application.persistLocked(); err != nil {
 		manager.Close()
@@ -207,13 +262,148 @@ func (a *App) VersionedOverview(version string) Overview {
 	}
 }
 
+var ErrConfigurationConflict = errors.New("配置已被其他请求修改，请重新加载后再试")
+
 func (a *App) Configuration() Config {
+	config, _ := a.ConfigurationSnapshot()
+	return config
+}
+
+func (a *App) ConfigurationSnapshot() (Config, uint64) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return Config{Settings: cloneSettings(a.state.Settings), Providers: cloneProviderSettings(a.state.Providers)}
+	return Config{Settings: cloneSettings(a.state.Settings), Providers: cloneProviderSettings(a.state.Providers)}, a.configRevision.Load()
 }
 
 func (a *App) UpdateConfiguration(config Config) error {
+	return a.updateConfiguration(config, nil, nil)
+}
+
+func (a *App) UpdateProviderCredential(providerID, field, action, value string) error {
+	_, revision := a.ConfigurationSnapshot()
+	return a.UpdateProviderCredentialAtRevision(providerID, field, action, value, revision)
+}
+
+func (a *App) UpdateProviderCredentialAtRevision(providerID, field, action, value string, expected uint64) error {
+	if action != "replace" && action != "clear" {
+		return errors.New("凭据操作无效")
+	}
+	if action == "replace" {
+		if strings.TrimSpace(value) == "" || isMaskedCredential(value) || strings.HasPrefix(value, "shcred:") || len(value) > 16*1024 || strings.ContainsAny(value, "\r\n\x00") {
+			return errors.New("凭据内容无效")
+		}
+	} else if value != "" {
+		return errors.New("清除凭据时不得提交内容")
+	}
+	config, revision := a.ConfigurationSnapshot()
+	if expected != revision {
+		return ErrConfigurationConflict
+	}
+	if field == "base_url" || strings.HasPrefix(field, "mirror_url_") || providerID == "@proxy" {
+		if err := updateURLCredential(&config, providerID, field, action, value); err != nil {
+			return err
+		}
+		return a.updateConfiguration(config, &revision, nil, true)
+	}
+	clear := make(map[string]struct{})
+	key := providerID + "." + field
+	if action == "clear" {
+		clear[key] = struct{}{}
+	}
+	set := func(target *string) { *target = value }
+	switch providerID {
+	case "subhd":
+		if field != "cookie" {
+			return errors.New("Provider 凭据字段无效")
+		}
+		if providerIDListed(config.Providers.Removed, providerID) {
+			return errors.New("字幕源已移除")
+		}
+		set(&config.Providers.SubHD.Cookie)
+	case "assrt":
+		if field != "token" {
+			return errors.New("Provider 凭据字段无效")
+		}
+		if providerIDListed(config.Providers.Removed, providerID) {
+			return errors.New("字幕源已移除")
+		}
+		set(&config.Providers.ASSRT.Token)
+	case "opensubtitles":
+		if field != "api_key" && field != "password" && field != "username" {
+			return errors.New("Provider 凭据字段无效")
+		}
+		if providerIDListed(config.Providers.Removed, providerID) {
+			return errors.New("字幕源已移除")
+		}
+		switch field {
+		case "api_key":
+			set(&config.Providers.OpenSubtitles.APIKey)
+		case "password":
+			set(&config.Providers.OpenSubtitles.Password)
+		case "username":
+			set(&config.Providers.OpenSubtitles.Username)
+		}
+	default:
+		found := false
+		for index := range config.Providers.Custom {
+			provider := &config.Providers.Custom[index]
+			if provider.ID != providerID {
+				continue
+			}
+			found = true
+			switch provider.Type {
+			case "subhd":
+				if field != "cookie" {
+					return errors.New("Provider 凭据字段无效")
+				}
+				set(&provider.Cookie)
+			case "assrt":
+				if field != "token" {
+					return errors.New("Provider 凭据字段无效")
+				}
+				set(&provider.Token)
+			case "opensubtitles":
+				if field != "api_key" && field != "password" && field != "username" {
+					return errors.New("Provider 凭据字段无效")
+				}
+				switch field {
+				case "api_key":
+					set(&provider.APIKey)
+				case "password":
+					set(&provider.Password)
+				case "username":
+					set(&provider.Username)
+				}
+			default:
+				return errors.New("Provider 协议类型无效")
+			}
+			break
+		}
+		if !found {
+			return errors.New("字幕源不存在")
+		}
+	}
+	return a.updateConfiguration(config, &revision, clear, true)
+}
+
+func isMaskedCredential(value string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "[redacted]" || normalized == "redacted" || normalized == "(redacted)" {
+		return true
+	}
+	runes := []rune(normalized)
+	if len(runes) == 0 {
+		return false
+	}
+	for _, r := range runes {
+		if r != '*' && r != '•' && r != '●' && r != '·' {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clearSecrets map[string]struct{}, exact ...bool) error {
 	if err := validateConfiguredMediaRoots(config.Settings.MediaRoots); err != nil {
 		return err
 	}
@@ -226,51 +416,82 @@ func (a *App) UpdateConfiguration(config Config) error {
 		return errors.New("服务正在关闭")
 	}
 	a.mu.Lock()
+	if expectedRevision != nil && a.configRevision.Load() != *expectedRevision {
+		a.mu.Unlock()
+		a.lifecycleMu.Unlock()
+		return ErrConfigurationConflict
+	}
+	isCleared := func(key string) bool { _, ok := clearSecrets[key]; return ok }
 	current := a.state
 	previousMediaFingerprint := mediaSettingsFingerprintFor(current.Settings)
 	previousScanFingerprint := scanAttemptFingerprint(current.Settings, current.Providers)
 	settings := normalizeSettings(config.Settings)
-	settings.ProxyURL = preserveProxyURLCredentials(current.Settings.ProxyURL, settings.ProxyURL)
 	providerSettings := normalizeProviders(config.Providers)
-	providerSettings = preserveProviderURLSecrets(current.Providers, providerSettings)
-	openSubtitlesRemoved := providerIDListed(providerSettings.Removed, "opensubtitles")
-	assrtRemoved := providerIDListed(providerSettings.Removed, "assrt")
-	subhdRemoved := providerIDListed(providerSettings.Removed, "subhd")
-	// Empty secret fields mean "leave unchanged" for existing providers. This
-	// lets the API omit credentials from responses without erasing them when
-	// the user saves unrelated settings or temporarily disables a provider.
-	if providerSettings.OpenSubtitles.APIKey == "" && !openSubtitlesRemoved {
-		providerSettings.OpenSubtitles.APIKey = current.Providers.OpenSubtitles.APIKey
-	}
-	if providerSettings.OpenSubtitles.Password == "" && !openSubtitlesRemoved {
-		providerSettings.OpenSubtitles.Password = current.Providers.OpenSubtitles.Password
-	}
-	if providerSettings.ASSRT.Token == "" && !assrtRemoved {
-		providerSettings.ASSRT.Token = current.Providers.ASSRT.Token
-	}
-	if providerSettings.SubHD.Cookie == "" && !subhdRemoved {
-		providerSettings.SubHD.Cookie = current.Providers.SubHD.Cookie
-	}
-	currentCustom := make(map[string]model.CustomProviderSettings, len(current.Providers.Custom))
-	for _, provider := range current.Providers.Custom {
-		currentCustom[provider.ID] = provider
-	}
-	for index := range providerSettings.Custom {
-		previous, exists := currentCustom[providerSettings.Custom[index].ID]
-		if !exists {
-			continue
+	// Internal legacy callers may still use the historical omission semantics.
+	// HTTP updates and explicit credential operations use a fully resolved candidate.
+	if len(exact) == 0 || !exact[0] {
+		settings.ProxyURL = preserveProxyURLCredentials(current.Settings.ProxyURL, settings.ProxyURL)
+		providerSettings = preserveProviderURLSecrets(current.Providers, providerSettings)
+		openSubtitlesRemoved := providerIDListed(providerSettings.Removed, "opensubtitles")
+		assrtRemoved := providerIDListed(providerSettings.Removed, "assrt")
+		subhdRemoved := providerIDListed(providerSettings.Removed, "subhd")
+		// Empty secret fields mean "leave unchanged" for existing providers. This
+		// lets the API omit credentials from responses without erasing them when
+		// the user saves unrelated settings or temporarily disables a provider.
+		if providerSettings.OpenSubtitles.APIKey == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.api_key") {
+			providerSettings.OpenSubtitles.APIKey = current.Providers.OpenSubtitles.APIKey
 		}
-		if providerSettings.Custom[index].Cookie == "" {
-			providerSettings.Custom[index].Cookie = previous.Cookie
+		if providerSettings.OpenSubtitles.Username == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.username") {
+			providerSettings.OpenSubtitles.Username = current.Providers.OpenSubtitles.Username
 		}
-		if providerSettings.Custom[index].Token == "" {
-			providerSettings.Custom[index].Token = previous.Token
+		if providerSettings.OpenSubtitles.Password == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.password") {
+			providerSettings.OpenSubtitles.Password = current.Providers.OpenSubtitles.Password
 		}
-		if providerSettings.Custom[index].APIKey == "" {
-			providerSettings.Custom[index].APIKey = previous.APIKey
+		if providerSettings.ASSRT.Token == "" && !assrtRemoved && !isCleared("assrt.token") {
+			providerSettings.ASSRT.Token = current.Providers.ASSRT.Token
 		}
-		if providerSettings.Custom[index].Password == "" {
-			providerSettings.Custom[index].Password = previous.Password
+		if providerSettings.SubHD.Cookie == "" && !subhdRemoved && !isCleared("subhd.cookie") {
+			providerSettings.SubHD.Cookie = current.Providers.SubHD.Cookie
+		}
+		currentCustom := make(map[string]model.CustomProviderSettings, len(current.Providers.Custom))
+		for _, provider := range current.Providers.Custom {
+			currentCustom[provider.ID] = provider
+		}
+		for index := range providerSettings.Custom {
+			previous, exists := currentCustom[providerSettings.Custom[index].ID]
+			if !exists {
+				continue
+			}
+			if providerSettings.Custom[index].Type != previous.Type {
+				// A protocol change invalidates every credential from the previous
+				// provider type. Do not trust secret fields echoed by a stale or
+				// full-configuration client when the type changes.
+				providerSettings.Custom[index].BaseURL = PublicURL(providerSettings.Custom[index].BaseURL)
+				for mirrorIndex := range providerSettings.Custom[index].MirrorURLs {
+					providerSettings.Custom[index].MirrorURLs[mirrorIndex] = PublicURL(providerSettings.Custom[index].MirrorURLs[mirrorIndex])
+				}
+				providerSettings.Custom[index].Cookie = ""
+				providerSettings.Custom[index].Token = ""
+				providerSettings.Custom[index].APIKey = ""
+				providerSettings.Custom[index].Username = ""
+				providerSettings.Custom[index].Password = ""
+				continue
+			}
+			if providerSettings.Custom[index].Cookie == "" && !isCleared(providerSettings.Custom[index].ID+".cookie") {
+				providerSettings.Custom[index].Cookie = previous.Cookie
+			}
+			if providerSettings.Custom[index].Token == "" && !isCleared(providerSettings.Custom[index].ID+".token") {
+				providerSettings.Custom[index].Token = previous.Token
+			}
+			if providerSettings.Custom[index].APIKey == "" && !isCleared(providerSettings.Custom[index].ID+".api_key") {
+				providerSettings.Custom[index].APIKey = previous.APIKey
+			}
+			if providerSettings.Custom[index].Username == "" && !isCleared(providerSettings.Custom[index].ID+".username") {
+				providerSettings.Custom[index].Username = previous.Username
+			}
+			if providerSettings.Custom[index].Password == "" && !isCleared(providerSettings.Custom[index].ID+".password") {
+				providerSettings.Custom[index].Password = previous.Password
+			}
 		}
 	}
 	manager, err := providers.NewManager(settings, providerSettings, a.logger)
@@ -301,6 +522,7 @@ func (a *App) UpdateConfiguration(config Config) error {
 	oldManager := a.providers
 	a.state = candidate
 	a.stateSaveCount.Add(1)
+	a.configRevision.Add(1)
 	a.providers = manager
 	a.processor.Formats = settings.PreferredFormats
 	a.mu.Unlock()
@@ -318,10 +540,33 @@ func (a *App) UpdateConfiguration(config Config) error {
 	return nil
 }
 
-
 // RedactURLSecrets removes URL userinfo, sensitive query values, and fragments
 // before provider endpoints are returned to the browser. The original values
 // remain in the durable configuration and are restored on an unchanged update.
+func URLContainsCredentials(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return true
+	}
+	if parsed.User != nil || parsed.Fragment != "" {
+		return true
+	}
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return true
+	}
+	for key := range query {
+		if sensitiveURLQueryKey(key) {
+			return true
+		}
+	}
+	return false
+}
+
 func RedactURLSecrets(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -346,7 +591,7 @@ func RedactURLSecrets(value string) string {
 
 func sensitiveURLQueryKey(value string) bool {
 	key := strings.ToLower(strings.NewReplacer("-", "_", ".", "_").Replace(strings.TrimSpace(value)))
-	return key == "key" || key == "apikey" || key == "api_key" ||
+	return key == "key" || key == "apikey" || key == "api_key" || key == "username" || key == "user" || key == "pwd" || key == "jwt" || key == "sid" || key == "accesskey" || strings.Contains(key, "session") ||
 		strings.HasSuffix(key, "_key") || strings.Contains(key, "token") ||
 		strings.Contains(key, "auth") || strings.Contains(key, "password") ||
 		strings.Contains(key, "passwd") || strings.Contains(key, "cookie") ||
@@ -366,7 +611,7 @@ func preserveProviderURLSecrets(previous, next model.ProviderSettings) model.Pro
 	}
 	for index := range next.Custom {
 		old, ok := previousCustom[next.Custom[index].ID]
-		if !ok {
+		if !ok || old.Type != next.Custom[index].Type {
 			continue
 		}
 		next.Custom[index].BaseURL = preserveURLSecrets(old.BaseURL, next.Custom[index].BaseURL)
@@ -1412,7 +1657,64 @@ func (a *App) saveState(state model.State) error {
 	if a.persistStateFn != nil {
 		return a.persistStateFn(state)
 	}
+	if a.credentialKeys == nil {
+		return errors.New("provider credential keyring is unavailable")
+	}
+	sealed, err := a.credentialKeys.Seal(state.Providers)
+	if err != nil { return fmt.Errorf("encrypt provider credentials: %w", err) }
+	state.Providers = sealed
+	state.Settings.ProxyURL, err = a.credentialKeys.SealProxyURL(state.Settings.ProxyURL)
+	if err != nil { return fmt.Errorf("encrypt proxy credentials: %w",err) }
 	return a.store.Save(state)
+}
+
+// RotateProviderCredentialKey stages a new key while retaining every prior
+// version. The database is committed with the new key before callers may
+// arrange retirement; a failed write therefore leaves all old data decryptable.
+func (a *App) RotateProviderCredentialKey() error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.closing.Load() { return errors.New("service is closing") }
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.credentialKeys == nil { return errors.New("provider credential keyring is unavailable") }
+	if err := a.credentialKeys.Rotate(); err != nil { return err }
+	if err := a.persistLocked(); err != nil {
+		return fmt.Errorf("new key is durable but credential database rotation did not commit; previous keys retained: %w", err)
+	}
+	return nil
+}
+
+// BackupTo creates a consistent database snapshot and a non-secret manifest
+// that records the exact key versions required to decrypt its credentials.
+func (a *App) BackupTo(destination string) error {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.closing.Load() { return errors.New("service is closing") }
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.credentialKeys == nil { return errors.New("provider credential keyring is unavailable") }
+	// Read the exact durable row being snapshotted. During an interrupted key
+	// rotation the keyring may already contain a new current key while SQLite
+	// still uses the previous one; the manifest must describe the database,
+	// not a hypothetical re-encryption of the in-memory state.
+	durable, found, err := a.store.Load()
+	if err != nil { return err }
+	if !found { return errors.New("cannot back up a database without an application state row") }
+	if err := a.store.BackupTo(destination); err != nil { return err }
+	manifest := struct {
+		FormatVersion int `json:"format_version"`
+		StateVersion int `json:"state_version"`
+		RequiredKeyIDs []string `json:"required_key_ids"`
+		PlaintextCredentials bool `json:"plaintext_credentials"`
+	}{1, durable.Version, a.credentialKeys.RequiredKeyIDsForState(durable), a.credentialKeys.HasPlaintext(durable.Providers) || credentials.IsPlaintextValue(durable.Settings.ProxyURL)}
+	data, err := json.Marshal(manifest)
+	if err != nil { _ = os.Remove(destination); return err }
+	if err := atomicWrite(destination+".manifest.json", data, 0o600); err != nil {
+		_ = os.Remove(destination)
+		return fmt.Errorf("write backup manifest: %w", err)
+	}
+	return nil
 }
 
 func (a *App) persistForContextLocked(ctx context.Context) error {

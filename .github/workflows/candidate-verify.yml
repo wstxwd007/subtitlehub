@@ -1,0 +1,172 @@
+name: Candidate Verification
+
+on:
+  push:
+    branches: [feature/v0.2.25-security-stability]
+    paths: [.github/candidate-verify.trigger]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-verify-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/feature/v0.2.25-security-stability'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Verify frontend and npm dependencies
+        working-directory: web
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm run check
+          npm test
+          npm run build
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: go.mod
+      - name: Verify backend, race and vet
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go test ./...
+          go test -race ./...
+          go vet ./...
+      - name: Verify v0.2.24 rollback compatibility
+        run: bash scripts/test-v024-rollback.sh
+      - name: Check Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+  build-and-scan:
+    if: github.ref == 'refs/heads/feature/v0.2.25-security-stability'
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build linux/amd64 Docker archive (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_RETENTION_DAYS: 1
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          tags: wstxwd007/subtitlehub:0.2.25-candidate.${{ github.sha }}
+          push: false
+          build-args: |
+            APP_VERSION=0.2.25-candidate.${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=0.2.25-candidate.${{ github.sha }}
+          outputs: type=docker,dest=/tmp/subtitlehub-amd64.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=min
+      - name: Build linux/arm64 Docker archive (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_RETENTION_DAYS: 1
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/arm64
+          tags: wstxwd007/subtitlehub:0.2.25-candidate.${{ github.sha }}
+          push: false
+          build-args: |
+            APP_VERSION=0.2.25-candidate.${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=0.2.25-candidate.${{ github.sha }}
+          outputs: type=docker,dest=/tmp/subtitlehub-arm64.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=min
+      - name: Scan AMD64 candidate archive (HIGH/CRITICAL block)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: /tmp/subtitlehub-amd64.tar
+          scan-type: image
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: false
+      - name: Scan ARM64 candidate archive (HIGH/CRITICAL block)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: /tmp/subtitlehub-arm64.tar
+          scan-type: image
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: false
+      - name: Boot isolated candidate archives (AMD64 and ARM64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="wstxwd007/subtitlehub:0.2.25-candidate.${GITHUB_SHA}"
+          for arch in amd64 arm64; do
+            docker load -i "/tmp/subtitlehub-${arch}.tar"
+            test "$(docker image inspect "$image" --format '{{.Architecture}}')" = "$arch"
+            test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+            name="subtitlehub-candidate-${arch}"
+            trap 'docker rm -fv "$name" >/dev/null 2>&1 || true' EXIT
+            docker run -d --platform "linux/${arch}" --network none --name "$name" "$image"
+            healthy=0
+            for attempt in $(seq 1 90); do
+              if docker exec "$name" /usr/local/bin/healthcheck.sh >/dev/null 2>&1; then healthy=1; break; fi
+              sleep 2
+            done
+            if [ "$healthy" != 1 ]; then docker logs --tail 60 "$name"; exit 1; fi
+            docker exec "$name" wget -qO- http://127.0.0.1/ | grep -q '/assets/'
+            docker exec "$name" wget -qO- http://127.0.0.1/api/auth/status | grep -q 'initialized'
+            # An isolated fresh installation must not allow anonymous config access.
+            if docker exec "$name" wget -qO- http://127.0.0.1/api/admin/config >/dev/null 2>&1; then exit 1; fi
+            docker rm -fv "$name"
+            trap - EXIT
+            docker image rm "$image"
+          done
+      - name: Create and verify portable candidate checksums
+        run: |
+          cd /tmp
+          sha256sum subtitlehub-amd64.tar subtitlehub-arm64.tar > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Upload short-lived candidate archives
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: subtitlehub-v0.2.25-candidate-${{ github.sha }}
+          path: |
+            /tmp/subtitlehub-amd64.tar
+            /tmp/subtitlehub-arm64.tar
+            /tmp/SHA256SUMS
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Candidate build summary
+        if: always()
+        run: |
+          {
+            echo '## Candidate image verification'
+            echo
+            echo "- Source SHA: ${GITHUB_SHA}"
+            echo '- Platforms: linux/amd64, linux/arm64'
+            echo '- Publishing: disabled; no external registry push'
+            echo '- Artifact retention: 1 day; uploaded only after both image scans pass'
+          } >> "$GITHUB_STEP_SUMMARY"

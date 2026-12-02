@@ -34,6 +34,33 @@ paths:
                   version: { type: string }
                   web_bundle: { type: string, description: Fingerprinted embedded JavaScript filename }
                   time: { type: string, format: date-time }
+  /api/auth/setup:
+    post:
+      tags: [Service]
+      summary: Initialize the first administrator with a private startup code
+      operationId: initializeAdministrator
+      description: Same-origin Origin required. Available only before initial credential creation, while a locally issued code remains valid. Does not issue a session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, password, confirm_password]
+              properties:
+                code: { type: string, pattern: '^[0-9a-f]{48}$', writeOnly: true }
+                password: { type: string, minLength: 12, writeOnly: true }
+                confirm_password: { type: string, minLength: 12, writeOnly: true }
+      responses:
+        "200": { description: Initialized; normal login required }
+        "400": { description: Invalid request or password }
+        "401": { description: Invalid setup code }
+        "403": { description: Origin or host rejected }
+        "409": { description: Setup unavailable }
+        "415": { description: JSON content type required }
+        "500": { description: Initialization persistence failure }
+        "503": { description: Authentication unavailable }
   /api/admin/overview:
     get:
       tags: [Administration]
@@ -50,7 +77,7 @@ paths:
         "200": { $ref: "#/components/responses/AdminSuccess" }
     put:
       tags: [Administration]
-      summary: Save configuration and reload providers
+      summary: Save public configuration with Revision and reload providers
       operationId: updateConfig
       requestBody:
         required: true
@@ -61,6 +88,36 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/AdminSuccess" }
         "400": { $ref: "#/components/responses/AdminError" }
+        "409": { $ref: "#/components/responses/AdminError" }
+  /api/admin/providers/credentials:
+    get:
+      tags: [Administration]
+      summary: Read credential presence and configuration Revision (no secret values)
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+  /api/admin/providers/{id}/credentials:
+    put:
+      tags: [Administration]
+      summary: Explicitly replace or clear a credential at the saved endpoint
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, field, action]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                field: { type: string, description: Provider credential field or base_url / mirror_url_N; @proxy uses url. }
+                action: { type: string, enum: [replace, clear] }
+                value: { type: string, writeOnly: true, description: Required for replace; omitted or empty for clear. }
+      responses:
+        "200": { $ref: "#/components/responses/AdminSuccess" }
+        "400": { $ref: "#/components/responses/AdminError" }
+        "409": { $ref: "#/components/responses/AdminError" }
   /api/admin/search:
     post:
       tags: [Administration]
@@ -460,9 +517,11 @@ components:
   schemas:
     Config:
       type: object
-      required: [settings, providers]
+      description: PUT request only; the GET display DTO must not be replayed. No Provider secret fields or configured flags.
+      required: [revision, settings, providers]
       additionalProperties: false
       properties:
+        revision: { type: integer, minimum: 1 }
         settings:
           type: object
           required: [media_roots, manual_only_directories, auto_download_chinese_movies, auto_download_series]
@@ -492,24 +551,15 @@ components:
           additionalProperties: true
         providers:
           type: object
+          required: [subhd, assrt, opensubtitles, custom, removed_providers, search_order, download_order]
+          additionalProperties: false
           properties:
             subhd:
               $ref: "#/components/schemas/SubHDSettings"
             opensubtitles:
-              type: object
-              properties:
-                enabled: { type: boolean }
-                base_url: { type: string }
-                api_key:
-                  type: string
-                  description: Required for search.
-                username:
-                  type: string
-                  description: Required together with password for automatic downloads.
-                password:
-                  type: string
-                  description: Required together with username for automatic downloads.
-              additionalProperties: true
+              $ref: "#/components/schemas/PublicProviderEndpoint"
+            assrt:
+              $ref: "#/components/schemas/PublicProviderEndpoint"
             search_order:
               type: array
               items: { type: string }
@@ -521,12 +571,16 @@ components:
               items:
                 type: string
                 enum: [subhd, assrt, opensubtitles]
-              description: Built-in provider IDs removed from this installation.
             custom:
               type: array
               items:
                 $ref: "#/components/schemas/CustomProviderSettings"
-          additionalProperties: true
+    PublicProviderEndpoint:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        base_url: { type: string, description: Public URL without credentials. }
     SearchRequest:
       type: object
       required: [query]
@@ -886,20 +940,20 @@ components:
         chinese: { type: boolean }
     SubHDSettings:
       type: object
+      required: [mirror_urls]
+      additionalProperties: false
       properties:
         enabled: { type: boolean }
         base_url: { type: string, format: uri }
         mirror_urls:
           type: array
           items: { type: string, format: uri }
-        cookie:
-          type: string
-          description: Optional browser cookie; stored locally and never logged.
         request_interval_seconds: { type: integer, minimum: 2, maximum: 60 }
         timeout_seconds: { type: integer, minimum: 5, maximum: 300 }
         cooldown_seconds: { type: integer, minimum: 30, maximum: 3600 }
     CustomProviderSettings:
       type: object
+      additionalProperties: false
       required: [id, name, type, enabled, base_url]
       properties:
         id:
@@ -916,14 +970,9 @@ components:
         mirror_urls:
           type: array
           items: { type: string }
-        cookie: { type: string }
         request_interval_seconds: { type: integer }
         timeout_seconds: { type: integer, minimum: 5, maximum: 300 }
         cooldown_seconds: { type: integer }
-        token: { type: string }
-        api_key: { type: string }
-        username: { type: string }
-        password: { type: string }
     MediaIgnoreRequest:
       type: object
       required: [video_path, ignored]

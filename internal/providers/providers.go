@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,8 +26,8 @@ import (
 const (
 	maxResponseBytes       = 8 << 20
 	maxDownloadBytes       = 64 << 20
-	providerUserAgent      = "SubtitleHub/0.2.24"
-	openSubtitlesUserAgent = "SubtitleHub v0.2.24"
+	providerUserAgent      = "SubtitleHub/0.2.25"
+	openSubtitlesUserAgent = "SubtitleHub v0.2.25"
 )
 
 type Provider interface {
@@ -68,6 +69,7 @@ type Manager struct {
 	searchPriority   map[string]int
 	downloadPriority map[string]int
 	logger           *slog.Logger
+	sensitiveValues  []string
 	idleClosers      []idleConnectionCloser
 	closeOnce        sync.Once
 }
@@ -99,6 +101,7 @@ func NewManager(settings model.Settings, providerSettings model.ProviderSettings
 		logger:           logger,
 		idleClosers:      []idleConnectionCloser{client, openClient},
 	}
+	m.sensitiveValues = collectSensitiveValues(settings, providerSettings)
 	m.providers = make(map[string]Provider)
 	removed := make(map[string]bool, len(providerSettings.Removed))
 	for _, id := range providerSettings.Removed {
@@ -218,12 +221,13 @@ func (m *Manager) search(ctx context.Context, request model.SearchRequest, requi
 	errorsByProvider := preflightErrors
 	for item := range responses {
 		if item.err != nil {
-			errorsByProvider[item.id] = item.err.Error()
+			safeErr := m.redactError(item.err)
+			errorsByProvider[item.id] = safeErr.Error()
 			if circuitWorthyProviderError(item.err) {
 				delay := circuitDelayFor(item.err)
 				m.openCircuit(item.id, item.err, time.Now().Add(delay), true)
 			}
-			m.noteSearchResult(item.id, item.err)
+			m.noteSearchResult(item.id, safeErr)
 			continue
 		}
 		m.recoverProvider(item.id, time.Now(), true)
@@ -299,8 +303,9 @@ func (m *Manager) Download(ctx context.Context, ref model.FileRef) (model.Downlo
 			}
 			openUntil := time.Now().Add(delay)
 			m.openCircuit(provider.ID(), err, openUntil, true)
-			m.noteDownloadResult(provider.ID(), err, openUntil)
-			return model.DownloadedFile{}, err
+			safeErr := m.redactError(err)
+			m.noteDownloadResult(provider.ID(), safeErr, openUntil)
+			return model.DownloadedFile{}, safeErr
 		}
 		if !retryableProviderError(err) || attempt == len(downloadRetryDelays) {
 			break
@@ -315,8 +320,9 @@ func (m *Manager) Download(ctx context.Context, ref model.FileRef) (model.Downlo
 		openUntil = time.Now().Add(circuitDelayFor(lastErr))
 		m.openCircuit(provider.ID(), lastErr, openUntil, true)
 	}
-	m.noteDownloadResult(provider.ID(), lastErr, openUntil)
-	return model.DownloadedFile{}, lastErr
+	safeErr := m.redactError(lastErr)
+	m.noteDownloadResult(provider.ID(), safeErr, openUntil)
+	return model.DownloadedFile{}, safeErr
 }
 
 func (m *Manager) Statuses(ctx context.Context, check bool) []model.ProviderStatus {
@@ -361,7 +367,10 @@ func (m *Manager) providerStatus(ctx context.Context, provider Provider, check b
 		result := provider.Check(checkCtx)
 		cancel()
 		checkedAt := time.Now()
-		status = checkedProviderStatus(provider, result, checkedAt)
+		safeResult := result
+		safeResult.SearchErr = m.redactError(result.SearchErr)
+		safeResult.DownloadErr = m.redactError(result.DownloadErr)
+		status = checkedProviderStatus(provider, safeResult, checkedAt)
 		cached, cachedExists := m.cachedProviderStatus(provider.ID(), checkedAt)
 		// A connectivity/authentication probe must not erase a more
 		// authoritative result from the real download chain.
@@ -406,7 +415,7 @@ func newHTTPClient(proxyAddress string, timeoutSeconds int) (*http.Client, error
 	if strings.TrimSpace(proxyAddress) != "" {
 		proxyURL, err := url.Parse(proxyAddress)
 		if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
-			return nil, fmt.Errorf("invalid proxy URL %q", proxyAddress)
+			return nil, errors.New("invalid proxy URL")
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
@@ -428,7 +437,7 @@ func newOpenSubtitlesHTTPClient(proxyAddress string, timeoutSeconds int) (*http.
 	} else {
 		proxyURL, err := url.Parse(proxyAddress)
 		if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
-			return nil, fmt.Errorf("invalid proxy URL %q", proxyAddress)
+			return nil, errors.New("invalid proxy URL")
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
@@ -705,7 +714,7 @@ func friendlyASSRTErrorFor(providerID, providerName string, err error) error {
 			providerID, "请求", fmt.Sprintf("%s 服务暂时不可用（HTTP %d）", providerName, statusCode), err,
 		)
 	}
-	slog.Warn("ASSRT provider request failed", "provider", providerID, "operation", "请求", "error", err)
+	slog.Warn("ASSRT provider request failed", "provider", providerID, "operation", "请求", "error_type", fmt.Sprintf("%T", err))
 	switch {
 	case statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden:
 		return newProviderFailure(providerID, "请求", providerName+" Token 鉴权失败，请检查字幕源设置", err)
@@ -1611,4 +1620,56 @@ func sharesToken(a, b []string) bool {
 		}
 	}
 	return false
+}
+
+
+var providerSecretAssignmentPattern = regexp.MustCompile("(?i)(authorization|cookie|api[-_ ]?key|key|token|password|secret|credential)[\\\"']?\\s*[:=]\\s*(\\\"[^\\\"]*\\\"|'[^']*'|[^\\s,;&]+)")
+var providerBearerPattern = regexp.MustCompile("(?i)bearer\\s+[a-z0-9._~+/=-]+")
+
+type redactedProviderError struct { message string; cause error }
+func (e *redactedProviderError) Error() string { return e.message }
+func (e *redactedProviderError) Unwrap() error { return e.cause }
+
+func (m *Manager) redactError(err error) error {
+	if err == nil { return nil }
+	message := err.Error()
+	for _, secret := range m.sensitiveValues {
+		if secret != "" && len(secret) >= 3 { message = strings.ReplaceAll(message, secret, "[REDACTED]") }
+	}
+	message = providerBearerPattern.ReplaceAllString(message, "Bearer [REDACTED]")
+	message = providerSecretAssignmentPattern.ReplaceAllString(message, "$1=[REDACTED]")
+	return &redactedProviderError{message: message, cause: err}
+}
+
+func collectSensitiveValues(settings model.Settings, providers model.ProviderSettings) []string {
+	values := []string{providers.SubHD.Cookie, providers.ASSRT.Token, providers.OpenSubtitles.Username, providers.OpenSubtitles.APIKey, providers.OpenSubtitles.Password}
+	for _, provider := range providers.Custom {
+		values = append(values, provider.Cookie, provider.Token, provider.APIKey, provider.Username, provider.Password)
+	}
+	for _, raw := range []string{settings.ProxyURL, providers.SubHD.BaseURL, providers.ASSRT.BaseURL, providers.OpenSubtitles.BaseURL} {
+		values = append(values, sensitiveURLValues(raw)...)
+	}
+	for _, provider := range providers.Custom {
+		values = append(values, sensitiveURLValues(provider.BaseURL)...)
+		for _, mirror := range provider.MirrorURLs { values = append(values, sensitiveURLValues(mirror)...)}
+	}
+	for _, mirror := range providers.SubHD.MirrorURLs { values = append(values, sensitiveURLValues(mirror)...)}
+	return values
+}
+
+func sensitiveURLValues(raw string) []string {
+	parsed, err := url.Parse(raw)
+	if err != nil { return nil }
+	var values []string
+	if parsed.User != nil {
+		if name := parsed.User.Username(); name != "" { values = append(values, name) }
+		if password, ok := parsed.User.Password(); ok && password != "" { values = append(values, password) }
+	}
+	for key, entries := range parsed.Query() {
+		lower := strings.ToLower(key)
+		if strings.Contains(lower,"key") || strings.Contains(lower,"token") || strings.Contains(lower,"auth") || strings.Contains(lower,"pass") || strings.Contains(lower,"secret") || strings.Contains(lower,"cookie") || strings.Contains(lower,"credential") {
+			values = append(values, entries...)
+		}
+	}
+	return values
 }

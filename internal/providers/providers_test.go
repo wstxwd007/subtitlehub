@@ -99,10 +99,10 @@ func TestOpenSubtitlesStandardTransportHeadersAnd401Relogin(t *testing.T) {
 }
 
 func TestProviderUserAgentsUseCurrentVersion(t *testing.T) {
-	if providerUserAgent != "SubtitleHub/0.2.24" {
+	if providerUserAgent != "SubtitleHub/0.2.25" {
 		t.Fatalf("standard Provider User-Agent = %q", providerUserAgent)
 	}
-	if openSubtitlesUserAgent != "SubtitleHub v0.2.24" {
+	if openSubtitlesUserAgent != "SubtitleHub v0.2.25" {
 		t.Fatalf("OpenSubtitles User-Agent = %q", openSubtitlesUserAgent)
 	}
 	if subHDUserAgent != "SubtitleHub/0.2.24 (+self-hosted personal subtitle manager)" {
@@ -1184,4 +1184,14 @@ func TestManagerCloseIsIdempotent(t *testing.T) {
 	}
 	var nilManager *Manager
 	nilManager.Close()
+}
+
+func TestProviderErrorRedactionRemovesConfiguredCredentialsAndBearerTokens(t *testing.T) {
+	manager := &Manager{sensitiveValues: []string{"provider-secret-canary", "proxy-password-canary"}}
+	raw := errors.New("upstream failed: token=provider-secret-canary; Authorization: Bearer abcdef123456; proxy-password-canary")
+	got := manager.redactError(raw).Error()
+	for _, secret := range []string{"provider-secret-canary", "proxy-password-canary", "abcdef123456"} {
+		if strings.Contains(got, secret) { t.Fatalf("provider error leaked %q: %s", secret, got) }
+	}
+	if !strings.Contains(got, "[REDACTED]") { t.Fatalf("redacted marker missing: %s", got) }
 }

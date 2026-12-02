@@ -1,0 +1,136 @@
+{
+  "version": 12,
+  "settings": {
+    "media_roots": [
+      "/media/Movies"
+    ],
+    "manual_only_directories": [],
+    "scan_interval_minutes": 60,
+    "auto_download": false,
+    "overwrite": false,
+    "auto_download_chinese_movies": false,
+    "auto_download_series": false,
+    "detect_embedded_subtitles": true,
+    "skip_embedded_chinese": true,
+    "preferred_languages": [
+      "zh-cn",
+      "zh-tw"
+    ],
+    "preferred_formats": [
+      "ass",
+      "srt"
+    ],
+    "minimum_score": 65,
+    "minimum_match_grade": "b",
+    "max_search_results": 30,
+    "proxy_url": "",
+    "subtitle_language_tag": "zh-CN",
+    "request_timeout_seconds": 30
+  },
+  "providers": {
+    "opensubtitles": {
+      "enabled": true,
+      "base_url": "https://api.opensubtitles.com/api/v1",
+      "api_key": "v024-fixture-opensubtitles-api-key",
+      "username": "v024-fixture-user",
+      "password": "v024-fixture-opensubtitles-password"
+    },
+    "assrt": {
+      "enabled": true,
+      "base_url": "https://api.assrt.net",
+      "token": "v024-fixture-assrt-token"
+    },
+    "subhd": {
+      "enabled": true,
+      "base_url": "https://subhd.me",
+      "mirror_urls": [
+        "https://subhd.one"
+      ],
+      "cookie": "v024-fixture-subhd-cookie",
+      "request_interval_seconds": 3,
+      "timeout_seconds": 30,
+      "cooldown_seconds": 120
+    },
+    "custom": [
+      {
+        "id": "custom-assrt",
+        "name": "Legacy custom ASSRT",
+        "type": "assrt",
+        "enabled": true,
+        "base_url": "https://api.assrt.net",
+        "mirror_urls": [],
+        "token": "v024-fixture-custom-token",
+      "username": "v024-fixture-custom-user"
+      }
+    ],
+    "removed_providers": [],
+    "search_order": [
+      "subhd",
+      "assrt",
+      "opensubtitles",
+      "custom-assrt"
+    ],
+    "download_order": [
+      "opensubtitles",
+      "assrt",
+      "subhd",
+      "custom-assrt"
+    ]
+  },
+  "file_refs": [
+    {
+      "id": 1,
+      "provider": "assrt",
+      "provider_file_id": "fixture-1",
+      "name": "Example.zh-CN.ass",
+      "format": "ass",
+      "language": "zh-cn",
+      "title": "Example",
+      "release": "Example 2024",
+      "score": 80,
+      "score_reasons": [],
+      "match_grade": "a",
+      "match_grade_reasons": [],
+      "created_at": "2024-01-01T00:00:00Z"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "v024-task-1",
+      "type": "scan",
+      "status": "success",
+      "target": "/media/Movies/Example.mkv",
+      "message": "fixture scan completed",
+      "provider": "assrt",
+      "score": 80,
+      "match_grade": "a",
+      "started_at": "2024-01-01T00:00:00Z",
+      "finished_at": "2024-01-01T00:01:00Z"
+    }
+  ],
+  "downloads": [
+    {
+      "id": "v024-download-1",
+      "file_id": 1,
+      "provider": "assrt",
+      "name": "Example.zh-CN.ass",
+      "saved_path": "/data/downloads/Example.zh-CN.ass",
+      "client": "manual",
+      "created_at": "2024-01-01T00:02:00Z"
+    }
+  ],
+  "embedded_subtitle_cache": {},
+  "moviehash_cache": {},
+  "scan_records": {},
+  "ignored_media": [],
+  "counters": {
+    "scan_id": "v024-scan-1",
+    "scanned_videos": 1,
+    "matched_subtitles": 1,
+    "downloaded": 1,
+    "failed": 0,
+    "skipped_existing": 0,
+    "last_scan_at": "2024-01-01T00:01:00Z"
+  },
+  "updated_at": "2024-01-01T00:02:00Z"
+}

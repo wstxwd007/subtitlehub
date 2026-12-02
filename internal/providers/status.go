@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -433,7 +434,8 @@ func (m *Manager) openCircuit(providerID string, err error, openUntil time.Time,
 	}
 	current.Failures++
 	current.OpenUntil = openUntil
-	current.LastError = err.Error()
+	safeErr := m.redactError(err)
+	current.LastError = safeErr.Error()
 	current.Category = providerFailureCategory(err)
 	if current.Category == "" {
 		current.Category = "provider_failure"
@@ -447,13 +449,11 @@ func (m *Manager) openCircuit(providerID string, err error, openUntil time.Time,
 		logger = slog.Default()
 	}
 	if firstFailure {
-		cause := err
-		if failure, ok := providerFailureDetails(err); ok && failure.cause != nil {
-			cause = failure.cause
-		}
+		cause := errors.New(m.redactErrorCause(err))
+
 		logger.Warn("PROVIDER_FAILURE",
 			"provider", providerID, "operation", providerFailureOperation(err),
-			"category", current.Category, "message", err.Error(),
+			"category", current.Category, "message", safeErr.Error(),
 			"retry_at", openUntil, "consecutive_failures", current.Failures, "cause", cause,
 		)
 	}
@@ -540,4 +540,11 @@ func formatDurationCN(duration time.Duration) string {
 	}
 	minutes := int((duration + time.Minute - 1) / time.Minute)
 	return fmt.Sprintf("%d 分钟", minutes)
+}
+
+func (m *Manager) redactErrorCause(err error) string {
+	if err == nil { return "" }
+	cause := err
+	if failure, ok := providerFailureDetails(err); ok && failure.cause != nil { cause = failure.cause }
+	return m.redactError(cause).Error()
 }
