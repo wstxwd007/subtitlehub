@@ -437,7 +437,7 @@ func newOpenSubtitlesHTTPClient(proxyAddress string, timeoutSeconds int) (*http.
 	} else {
 		proxyURL, err := url.Parse(proxyAddress)
 		if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
-			return nil, fmt.Errorf("invalid proxy URL %q", proxyAddress)
+			return nil, errors.New("invalid proxy URL")
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
