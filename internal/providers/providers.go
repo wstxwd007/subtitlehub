@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,6 +69,7 @@ type Manager struct {
 	searchPriority   map[string]int
 	downloadPriority map[string]int
 	logger           *slog.Logger
+	sensitiveValues  []string
 	idleClosers      []idleConnectionCloser
 	closeOnce        sync.Once
 }
@@ -99,6 +101,7 @@ func NewManager(settings model.Settings, providerSettings model.ProviderSettings
 		logger:           logger,
 		idleClosers:      []idleConnectionCloser{client, openClient},
 	}
+	m.sensitiveValues = collectSensitiveValues(settings, providerSettings)
 	m.providers = make(map[string]Provider)
 	removed := make(map[string]bool, len(providerSettings.Removed))
 	for _, id := range providerSettings.Removed {
@@ -218,12 +221,13 @@ func (m *Manager) search(ctx context.Context, request model.SearchRequest, requi
 	errorsByProvider := preflightErrors
 	for item := range responses {
 		if item.err != nil {
-			errorsByProvider[item.id] = item.err.Error()
+			safeErr := m.redactError(item.err)
+			errorsByProvider[item.id] = safeErr.Error()
 			if circuitWorthyProviderError(item.err) {
 				delay := circuitDelayFor(item.err)
 				m.openCircuit(item.id, item.err, time.Now().Add(delay), true)
 			}
-			m.noteSearchResult(item.id, item.err)
+			m.noteSearchResult(item.id, safeErr)
 			continue
 		}
 		m.recoverProvider(item.id, time.Now(), true)
@@ -299,8 +303,9 @@ func (m *Manager) Download(ctx context.Context, ref model.FileRef) (model.Downlo
 			}
 			openUntil := time.Now().Add(delay)
 			m.openCircuit(provider.ID(), err, openUntil, true)
-			m.noteDownloadResult(provider.ID(), err, openUntil)
-			return model.DownloadedFile{}, err
+			safeErr := m.redactError(err)
+			m.noteDownloadResult(provider.ID(), safeErr, openUntil)
+			return model.DownloadedFile{}, safeErr
 		}
 		if !retryableProviderError(err) || attempt == len(downloadRetryDelays) {
 			break
@@ -315,8 +320,9 @@ func (m *Manager) Download(ctx context.Context, ref model.FileRef) (model.Downlo
 		openUntil = time.Now().Add(circuitDelayFor(lastErr))
 		m.openCircuit(provider.ID(), lastErr, openUntil, true)
 	}
-	m.noteDownloadResult(provider.ID(), lastErr, openUntil)
-	return model.DownloadedFile{}, lastErr
+	safeErr := m.redactError(lastErr)
+	m.noteDownloadResult(provider.ID(), safeErr, openUntil)
+	return model.DownloadedFile{}, safeErr
 }
 
 func (m *Manager) Statuses(ctx context.Context, check bool) []model.ProviderStatus {
@@ -1611,4 +1617,56 @@ func sharesToken(a, b []string) bool {
 		}
 	}
 	return false
+}
+
+
+var providerSecretAssignmentPattern = regexp.MustCompile(`(?i)(authorization|cookie|api[-_ ]?key|token|password|secret|credential)[\"']?\\s*[:=]\\s*(\"[^\"]*\"|'[^']*'|[^\\s,;&]+)`)
+var providerBearerPattern = regexp.MustCompile(`(?i)bearer\\s+[a-z0-9._~+/=-]+`)
+
+type redactedProviderError struct { message string; cause error }
+func (e *redactedProviderError) Error() string { return e.message }
+func (e *redactedProviderError) Unwrap() error { return e.cause }
+
+func (m *Manager) redactError(err error) error {
+	if err == nil { return nil }
+	message := err.Error()
+	for _, secret := range m.sensitiveValues {
+		if secret != "" && len(secret) >= 3 { message = strings.ReplaceAll(message, secret, "[REDACTED]") }
+	}
+	message = providerBearerPattern.ReplaceAllString(message, "Bearer [REDACTED]")
+	message = providerSecretAssignmentPattern.ReplaceAllString(message, "$1=[REDACTED]")
+	return &redactedProviderError{message: message, cause: err}
+}
+
+func collectSensitiveValues(settings model.Settings, providers model.ProviderSettings) []string {
+	values := []string{providers.SubHD.Cookie, providers.ASSRT.Token, providers.OpenSubtitles.APIKey, providers.OpenSubtitles.Password}
+	for _, provider := range providers.Custom {
+		values = append(values, provider.Cookie, provider.Token, provider.APIKey, provider.Password)
+	}
+	for _, raw := range []string{settings.ProxyURL, providers.SubHD.BaseURL, providers.ASSRT.BaseURL, providers.OpenSubtitles.BaseURL} {
+		values = append(values, sensitiveURLValues(raw)...)
+	}
+	for _, provider := range providers.Custom {
+		values = append(values, sensitiveURLValues(provider.BaseURL)...)
+		for _, mirror := range provider.MirrorURLs { values = append(values, sensitiveURLValues(mirror)...)}
+	}
+	for _, mirror := range providers.SubHD.MirrorURLs { values = append(values, sensitiveURLValues(mirror)...)}
+	return values
+}
+
+func sensitiveURLValues(raw string) []string {
+	parsed, err := url.Parse(raw)
+	if err != nil { return nil }
+	var values []string
+	if parsed.User != nil {
+		if name := parsed.User.Username(); name != "" { values = append(values, name) }
+		if password, ok := parsed.User.Password(); ok && password != "" { values = append(values, password) }
+	}
+	for key, entries := range parsed.Query() {
+		lower := strings.ToLower(key)
+		if strings.Contains(lower,"key") || strings.Contains(lower,"token") || strings.Contains(lower,"auth") || strings.Contains(lower,"pass") || strings.Contains(lower,"secret") || strings.Contains(lower,"cookie") || strings.Contains(lower,"credential") {
+			values = append(values, entries...)
+		}
+	}
+	return values
 }

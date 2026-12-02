@@ -447,10 +447,8 @@ func (m *Manager) openCircuit(providerID string, err error, openUntil time.Time,
 		logger = slog.Default()
 	}
 	if firstFailure {
-		cause := err
-		if failure, ok := providerFailureDetails(err); ok && failure.cause != nil {
-			cause = failure.cause
-		}
+		cause := errors.New(m.redactErrorCause(err))
+
 		logger.Warn("PROVIDER_FAILURE",
 			"provider", providerID, "operation", providerFailureOperation(err),
 			"category", current.Category, "message", err.Error(),
@@ -540,4 +538,11 @@ func formatDurationCN(duration time.Duration) string {
 	}
 	minutes := int((duration + time.Minute - 1) / time.Minute)
 	return fmt.Sprintf("%d 分钟", minutes)
+}
+
+func (m *Manager) redactErrorCause(err error) string {
+	if err == nil { return "" }
+	cause := err
+	if failure, ok := providerFailureDetails(err); ok && failure.cause != nil { cause = failure.cause }
+	return m.redactError(cause).Error()
 }
