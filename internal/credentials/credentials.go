@@ -1,0 +1,197 @@
+package credentials
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/wstxwd007/subtitlehub/internal/model"
+)
+
+const envelopePrefix = "shcred:v1:"
+
+type keyring struct {
+	Version int               `json:"version"`
+	Current string            `json:"current_key_id"`
+	Keys    map[string]string `json:"keys"`
+}
+
+type Manager struct {
+	path string
+	ring keyring
+}
+
+func Open(path string, encryptedDataExists bool) (*Manager, error) {
+	m := &Manager{path: path}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if encryptedDataExists {
+			return nil, errors.New("provider encryption keyring is missing; refusing to generate a replacement key")
+		}
+		m.ring = keyring{Version: 1, Keys: make(map[string]string)}
+		if err := m.addKey(); err != nil { return nil, err }
+		if err := m.persist(); err != nil { return nil, err }
+		return m, nil
+	}
+	if err != nil { return nil, fmt.Errorf("inspect provider keyring: %w", err) }
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("provider keyring must be a private regular file (0600 or stricter)")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil { return nil, fmt.Errorf("read provider keyring: %w", err) }
+	if err := json.Unmarshal(data, &m.ring); err != nil { return nil, fmt.Errorf("decode provider keyring: %w", err) }
+	if m.ring.Version != 1 || m.ring.Current == "" || len(m.ring.Keys) == 0 {
+		return nil, errors.New("unsupported or incomplete provider keyring")
+	}
+	for id, encoded := range m.ring.Keys {
+		key, decodeErr := base64.RawStdEncoding.DecodeString(encoded)
+		if decodeErr != nil || len(key) != 32 || id == "" {
+			return nil, errors.New("provider keyring contains an invalid key")
+		}
+	}
+	if _, ok := m.ring.Keys[m.ring.Current]; !ok {
+		return nil, errors.New("provider keyring current key is unavailable")
+	}
+	return m, nil
+}
+
+func (m *Manager) CurrentKeyID() string { return m.ring.Current }
+
+func (m *Manager) addKey() error {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil { return fmt.Errorf("generate provider encryption key: %w", err) }
+	idBytes := make([]byte, 8)
+	if _, err := rand.Read(idBytes); err != nil { return fmt.Errorf("generate provider key id: %w", err) }
+	id := hex.EncodeToString(idBytes)
+	m.ring.Keys[id] = base64.RawStdEncoding.EncodeToString(key)
+	m.ring.Current = id
+	return nil
+}
+
+func (m *Manager) Rotate() error {
+	if err := m.addKey(); err != nil { return err }
+	if err := m.persist(); err != nil { return err }
+	return nil
+}
+
+func (m *Manager) Seal(settings model.ProviderSettings) (model.ProviderSettings, error) {
+	var err error
+	settings.OpenSubtitles.APIKey, err = m.seal("opensubtitles", "api_key", settings.OpenSubtitles.APIKey); if err != nil { return settings, err }
+	settings.OpenSubtitles.Password, err = m.seal("opensubtitles", "password", settings.OpenSubtitles.Password); if err != nil { return settings, err }
+	settings.ASSRT.Token, err = m.seal("assrt", "token", settings.ASSRT.Token); if err != nil { return settings, err }
+	settings.SubHD.Cookie, err = m.seal("subhd", "cookie", settings.SubHD.Cookie); if err != nil { return settings, err }
+	for i := range settings.Custom {
+		id := settings.Custom[i].ID
+		for _, field := range []struct{ name string; value *string }{
+			{"cookie", &settings.Custom[i].Cookie}, {"token", &settings.Custom[i].Token},
+			{"api_key", &settings.Custom[i].APIKey}, {"password", &settings.Custom[i].Password},
+		} {
+			*field.value, err = m.seal(id, field.name, *field.value)
+			if err != nil { return settings, err }
+		}
+	}
+	return settings, nil
+}
+
+func (m *Manager) OpenSettings(settings model.ProviderSettings) (model.ProviderSettings, error) {
+	var err error
+	settings.OpenSubtitles.APIKey, err = m.open("opensubtitles", "api_key", settings.OpenSubtitles.APIKey); if err != nil { return settings, err }
+	settings.OpenSubtitles.Password, err = m.open("opensubtitles", "password", settings.OpenSubtitles.Password); if err != nil { return settings, err }
+	settings.ASSRT.Token, err = m.open("assrt", "token", settings.ASSRT.Token); if err != nil { return settings, err }
+	settings.SubHD.Cookie, err = m.open("subhd", "cookie", settings.SubHD.Cookie); if err != nil { return settings, err }
+	for i := range settings.Custom {
+		id := settings.Custom[i].ID
+		for _, field := range []struct{ name string; value *string }{
+			{"cookie", &settings.Custom[i].Cookie}, {"token", &settings.Custom[i].Token},
+			{"api_key", &settings.Custom[i].APIKey}, {"password", &settings.Custom[i].Password},
+		} {
+			*field.value, err = m.open(id, field.name, *field.value)
+			if err != nil { return settings, err }
+		}
+	}
+	return settings, nil
+}
+
+func (m *Manager) HasEncrypted(settings model.ProviderSettings) bool {
+	values := providerValues(settings)
+	for _, value := range values { if strings.HasPrefix(value, envelopePrefix) { return true } }
+	return false
+}
+func (m *Manager) HasPlaintext(settings model.ProviderSettings) bool {
+	values := providerValues(settings)
+	for _, value := range values { if value != "" && !strings.HasPrefix(value, envelopePrefix) { return true } }
+	return false
+}
+func (m *Manager) RequiredKeyIDs(settings model.ProviderSettings) []string {
+	set := make(map[string]bool)
+	for _, value := range providerValues(settings) {
+		if !strings.HasPrefix(value, envelopePrefix) { continue }
+		parts := strings.Split(value, ":")
+		if len(parts) == 5 && parts[0]+" : "+parts[1] != "" { set[parts[2]] = true }
+	}
+	result := make([]string, 0, len(set))
+	for id := range set { result = append(result, id) }
+	return result
+}
+func providerValues(s model.ProviderSettings) []string {
+	values := []string{s.OpenSubtitles.APIKey,s.OpenSubtitles.Password,s.ASSRT.Token,s.SubHD.Cookie}
+	for _, p := range s.Custom { values=append(values,p.Cookie,p.Token,p.APIKey,p.Password) }
+	return values
+}
+
+func (m *Manager) seal(provider, field, value string) (string, error) {
+	if value == "" { return "", nil }
+	if strings.HasPrefix(value, envelopePrefix) {
+		plain, err := m.open(provider, field, value); if err != nil { return "", err }
+		value = plain
+	}
+	key, _ := base64.RawStdEncoding.DecodeString(m.ring.Keys[m.ring.Current])
+	block, err := aes.NewCipher(key); if err != nil { return "", err }
+	aead, err := cipher.NewGCM(block); if err != nil { return "", err }
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil { return "", fmt.Errorf("generate provider credential nonce: %w", err) }
+	aad := []byte("subtitlehub/provider/" + provider + "/" + field + "/v1")
+	ciphertext := aead.Seal(nil, nonce, []byte(value), aad)
+	return envelopePrefix + m.ring.Current + ":" + base64.RawURLEncoding.EncodeToString(nonce) + ":" + base64.RawURLEncoding.EncodeToString(ciphertext), nil
+}
+
+func (m *Manager) open(provider, field, value string) (string, error) {
+	if value == "" || !strings.HasPrefix(value, envelopePrefix) { return value, nil }
+	parts := strings.Split(strings.TrimPrefix(value, envelopePrefix), ":")
+	if len(parts) != 3 { return "", errors.New("provider credential envelope is malformed") }
+	encodedKey, ok := m.ring.Keys[parts[0]]
+	if !ok { return "", fmt.Errorf("provider encryption key version %q is unavailable", parts[0]) }
+	key, err := base64.RawStdEncoding.DecodeString(encodedKey); if err != nil { return "", errors.New("provider encryption key is invalid") }
+	nonce, err := base64.RawURLEncoding.DecodeString(parts[1]); if err != nil { return "", errors.New("provider credential nonce is malformed") }
+	ciphertext, err := base64.RawURLEncoding.DecodeString(parts[2]); if err != nil { return "", errors.New("provider credential ciphertext is malformed") }
+	block, err := aes.NewCipher(key); if err != nil { return "", err }
+	aead, err := cipher.NewGCM(block); if err != nil { return "", err }
+	if len(nonce) != aead.NonceSize() { return "", errors.New("provider credential nonce has an invalid size") }
+	aad := []byte("subtitlehub/provider/" + provider + "/" + field + "/v1")
+	plain, err := aead.Open(nil, nonce, ciphertext, aad)
+	if err != nil { return "", errors.New("provider credential authentication failed") }
+	return string(plain), nil
+}
+
+func (m *Manager) persist() error {
+	if err := os.MkdirAll(filepath.Dir(m.path), 0o700); err != nil { return fmt.Errorf("create provider key directory: %w", err) }
+	data, err := json.Marshal(m.ring); if err != nil { return err }
+	tmp, err := os.CreateTemp(filepath.Dir(m.path), ".provider-keyring-*"); if err != nil { return err }
+	name := tmp.Name(); defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil { tmp.Close(); return err }
+	if _, err := tmp.Write(data); err != nil { tmp.Close(); return err }
+	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
+	if err := tmp.Close(); err != nil { return err }
+	if err := os.Rename(name, m.path); err != nil { return err }
+	dir, err := os.Open(filepath.Dir(m.path)); if err != nil { return err }
+	defer dir.Close()
+	return dir.Sync()
+}
