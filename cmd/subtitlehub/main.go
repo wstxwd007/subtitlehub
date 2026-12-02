@@ -62,9 +62,19 @@ func runAdminCommand(args []string) error {
  operation:=args[0]
  dataDir:=env("SUBTITLEHUB_DATA_DIR","/data")
  backupPath:=""
+ destinationPath:=""
  for i:=1;i<len(args);i++{
-  if args[i]=="--data-dir"&&i+1<len(args){dataDir=args[i+1];i++}else if args[i]=="--backup"&&i+1<len(args){backupPath=args[i+1];i++}else{return fmt.Errorf("unknown admin argument %q",args[i])}
+  if args[i]=="--data-dir"&&i+1<len(args){dataDir=args[i+1];i++}else if args[i]=="--backup"&&i+1<len(args){backupPath=args[i+1];i++}else if args[i]=="--destination"&&i+1<len(args){destinationPath=args[i+1];i++}else{return fmt.Errorf("unknown admin argument %q",args[i])}
  }
+ if operation=="backup" {
+  if destinationPath=="" { return errors.New("usage: subtitlehub admin backup --destination /data/backups/state.db [--data-dir /data]") }
+  if backupPath!="" { return errors.New("--backup is not valid with admin backup") }
+  application,err:=app.Open(dataDir,newLogger());if err!=nil{return fmt.Errorf("open application for backup: %w",err)}
+  backupErr:=application.BackupTo(destinationPath)
+  closeErr:=application.Close()
+  if backupErr!=nil{return backupErr};return closeErr
+ }
+ if destinationPath!="" { return errors.New("--destination is only valid with admin backup") }
  if operation=="restore" {
   if backupPath=="" { return errors.New("usage: subtitlehub admin restore --backup /data/backups/state.db [--data-dir /data]") }
   if err:=credentials.ValidateBackupKeyVersions(backupPath+".manifest.json",filepath.Join(dataDir,"provider-keys.json"));err!=nil{return fmt.Errorf("backup key-version validation failed; refusing restore: %w",err)}
