@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/wstxwd007/subtitlehub/internal/app"
 	"github.com/wstxwd007/subtitlehub/internal/model"
