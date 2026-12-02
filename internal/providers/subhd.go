@@ -328,7 +328,7 @@ func (p *subHDProvider) friendlyError(operation string, err error) error {
 			message: fmt.Sprintf("%s %s暂时不可用（HTTP %d）", p.name, operation, status), cause: err,
 		}
 	}
-	slog.Warn("SubHD provider request failed", "provider", p.id, "operation", operation, "error", redactProviderText(err.Error(), p.settings.Cookie))
+	slog.Warn("SubHD provider request failed", "provider", p.id, "operation", operation, "error_type", fmt.Sprintf("%T", err))
 	if networkFailure, ok := friendlyNetworkFailure(p.id, p.name, operation, err); ok {
 		return networkFailure
 	}
@@ -616,10 +616,3 @@ func subHDHost(baseURL string) string {
 	return parsed.Hostname()
 }
 
-func redactProviderText(value string, secrets ...string) string {
-	for _, secret := range secrets {
-		if secret != "" && len(secret) >= 3 { value = strings.ReplaceAll(value, secret, "[REDACTED]") }
-	}
-	value = providerBearerPattern.ReplaceAllString(value, "Bearer [REDACTED]")
-	return providerSecretAssignmentPattern.ReplaceAllString(value, "$1=[REDACTED]")
-}
