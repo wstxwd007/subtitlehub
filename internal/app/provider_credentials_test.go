@@ -17,12 +17,15 @@ func TestProviderCredentialReplaceClearAndCustom(t *testing.T){
  if err:=application.UpdateProviderCredential("assrt","token","replace","assrt-secret-canary");err!=nil{t.Fatal(err)}
  if got:=application.Configuration().Providers.ASSRT.Token;got!="assrt-secret-canary"{t.Fatalf("ASSRT token not persisted: %q",got)}
  if err:=application.UpdateProviderCredential("assrt","token","clear","");err!=nil{t.Fatal(err)}
+ if err:=application.UpdateProviderCredential("opensubtitles","username","replace","opensubtitles-user-canary");err!=nil{t.Fatal(err)}
+ if got:=application.Configuration().Providers.OpenSubtitles.Username;got!="opensubtitles-user-canary"{t.Fatalf("OpenSubtitles username not stored: %q",got)}
  if got:=application.Configuration().Providers.ASSRT.Token;got!=""{t.Fatalf("ASSRT token not cleared: %q",got)}
 
  config:=application.Configuration()
  config.Providers.Custom=append(config.Providers.Custom,model.CustomProviderSettings{ID:"custom-os",Name:"Custom OpenSubtitles",Type:"opensubtitles",BaseURL:"https://api.opensubtitles.com/api/v1"})
  if err:=application.UpdateConfiguration(config);err!=nil{t.Fatal(err)}
  if err:=application.UpdateProviderCredential("custom-os","api_key","replace","custom-api-key-canary");err!=nil{t.Fatal(err)}
+ if err:=application.UpdateProviderCredential("custom-os","username","replace","custom-user-canary");err!=nil{t.Fatal(err)}
  if got:=application.Configuration().Providers.Custom[0].APIKey;got!="custom-api-key-canary"{t.Fatalf("custom API key not persisted: %q",got)}
  config=application.Configuration()
  config.Providers.Custom[0].Type="assrt"
