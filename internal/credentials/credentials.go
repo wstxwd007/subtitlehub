@@ -219,14 +219,14 @@ func (m *Manager) persist() error {
 
 func ContainsEncrypted(settings model.ProviderSettings) bool {
 	for _, value := range providerValues(settings) {
-		if strings.HasPrefix(value, envelopePrefix) { return true }
+		if IsEncryptedValue(value) { return true }
 	}
 	return false
 }
 
 func ContainsPlaintext(settings model.ProviderSettings) bool {
 	for _, value := range providerValues(settings) {
-		if value != "" && !strings.HasPrefix(value, envelopePrefix) { return true }
+		if value != "" && !IsEncryptedValue(value) { return true }
 	}
 	return false
 }
