@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes should target the latest maintained source on the default branch and the latest published SubtitleHub release. The repository currently documents **v0.2.24**. Older releases may not receive security fixes; upgrade only after reviewing the release notes and backing up persistent data.
+Security fixes should target the latest maintained source on the default branch and the latest published SubtitleHub release. The current development target is **v0.2.25 Candidate**; it has not been formally released. Older releases may not receive security fixes; upgrade only after reviewing the release notes and backing up persistent data.
 
 ## Current security posture
 
@@ -13,12 +13,12 @@ SubtitleHub is designed for self-hosted use on a trusted home/NAS network. The f
 - Subtitle upload, archive extraction, provider responses and command output have explicit size/count/time bounds.
 - Downloads are written through temporary files and atomic rename after validation.
 - Provider credentials are encrypted before SQLite persistence with AES-256-GCM. Each envelope carries a format version and key ID; provider ID and field name are authenticated as AAD. The 256-bit keyring is stored separately at `/data/provider-keys.json` with restrictive file permissions.
-- The administration config API omits direct Provider secret values and reports whether each credential is configured. Proxy and Provider endpoint URL userinfo, sensitive query values and fragments are redacted from the returned configuration; saving an unchanged redacted URL preserves its original stored value. This is response minimization, **not authentication or authorization**.
-- SQLite databases, WAL files and normal backups contain encrypted Provider credential envelopes. The keyring is sensitive and must be backed up separately through a protected channel. Pre-encryption migration backups may contain plaintext credentials and must be treated as highly sensitive.
+- The administration config API omits direct Provider secret values and reports whether each credential is configured. Proxy and Provider endpoint URL userinfo, sensitive query values and fragments are redacted from the returned configuration; saving an unchanged redacted URL preserves its original stored value. These responses are additionally protected by the administrator session and request-security middleware.
+- SQLite databases, WAL files and normal backups contain encrypted Provider and proxy credential envelopes. The keyring is sensitive and must be backed up separately through a protected channel. Pre-encryption migration backups may contain plaintext credentials and must be treated as highly sensitive.
 - Provider errors, circuit diagnostics and UI diagnostic messages apply credential redaction. Continue treating logs and diagnostic exports as sensitive and review new error paths before release.
 - Provider failures, rate limits and cooldowns are isolated rather than bypassed.
 
-These controls reduce risk but do not constitute a formal security certification or guarantee that every deployment is safe. SQLite database files, WAL data and backups must be treated as sensitive because they may contain plaintext Provider credentials.
+These controls reduce risk but do not constitute a formal security certification or guarantee that every deployment is safe. Treat pre-encryption migration backups and the separate keyring as highly sensitive; normal post-migration SQLite data contains authenticated ciphertext for Provider and proxy credentials.
 
 ## Important deployment limitation
 

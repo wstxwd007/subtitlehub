@@ -1,6 +1,6 @@
 # Encrypted database backup and recovery
 
-Provider credentials are AES-256-GCM encrypted before being written to SQLite. The keyring is stored independently at `/data/provider-keys.json`; it is not embedded in the database or ordinary backup manifest.
+Provider and proxy credentials are AES-256-GCM encrypted before being written to SQLite. The keyring is stored independently at `/data/provider-keys.json`; it is not embedded in the database or ordinary backup manifest.
 
 ## Create a consistent backup
 
@@ -28,4 +28,4 @@ docker exec <container-name> /usr/local/bin/subtitlehub admin restore --backup /
 
 The command validates the manifest's required key versions, SQLite integrity, application state version and file permissions. It stages a complete replacement database and atomically renames it into place. Restart the container only after the command succeeds.
 
-Do not restore only the main SQLite file while the application is running. Do not delete `/data` as a recovery step. For rollback to v0.2.24, restore a pre-encryption database backup before starting the older image; v0.2.24 cannot read AES-GCM credential envelopes. Preserve the matching keyring state separately.
+Do not restore only the main SQLite file while the application is running. Do not delete `/data` as a recovery step. For key rotation, stop the service and run `subtitlehub admin rotate-provider-key`; the operation stages the new key first and retains previous key versions so an interrupted database write or restart remains recoverable. Previous keys are intentionally retained while backups may reference them.\n\nFor rollback to v0.2.24, restore the automatically generated pre-encryption migration backup before starting the older image; v0.2.24 cannot read AES-GCM credential envelopes. This returns the database to its pre-upgrade state, so changes made after the upgrade are not included. Preserve the matching keyring state separately for v0.2.25 recovery.
