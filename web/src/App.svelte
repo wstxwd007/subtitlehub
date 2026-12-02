@@ -1741,7 +1741,7 @@
 		};
 		if (id === 'opensubtitles') providers.opensubtitles = {
 			enabled: false, base_url: 'https://api.opensubtitles.com/api/v1',
-			api_key: '', api_key_configured: false, username: '', password: '', password_configured: false
+			api_key: '', api_key_configured: false, username: '', username_configured: false, password: '', password_configured: false
 		};
 		config = { ...config, providers };
 		const nextExpanded = { ...expandedProviders };
