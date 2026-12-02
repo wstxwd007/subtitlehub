@@ -138,3 +138,20 @@ func TestEncryptedDatabaseFailsClosedWhenKeyringIsMissing(t *testing.T) {
 		t.Fatal("encrypted database started after silently replacing its missing keyring")
 	}
 }
+
+func TestSuccessfulKeyRotationSurvivesProcessRestartAndRetainsBackupKeys(t *testing.T) {
+	root:=t.TempDir()
+	logger:=slog.New(slog.NewTextHandler(io.Discard,nil))
+	application,err:=Open(root,logger);if err!=nil{t.Fatal(err)}
+	if err:=application.UpdateProviderCredential("assrt","token","replace","successful-rotation-canary");err!=nil{t.Fatal(err)}
+	oldID:=application.credentialKeys.CurrentKeyID()
+	if err:=application.RotateProviderCredentialKey();err!=nil{t.Fatalf("rotate key: %v",err)}
+	newID:=application.credentialKeys.CurrentKeyID()
+	if newID==oldID{t.Fatal("rotation did not change key ID")}
+	if err:=application.Close();err!=nil{t.Fatal(err)}
+	restarted,err:=Open(root,logger);if err!=nil{t.Fatalf("restart after successful rotation: %v",err)}
+	defer restarted.Close()
+	if got:=restarted.Configuration().Providers.ASSRT.Token;got!="successful-rotation-canary"{t.Fatalf("credential lost after successful rotation: %q",got)}
+	if _,ok:=restarted.credentialKeys.ring.Keys[oldID];!ok{t.Fatal("previous key version was discarded while backups may still reference it")}
+	if restarted.credentialKeys.CurrentKeyID()!=newID{t.Fatal("current key version changed unexpectedly on restart")}
+}
