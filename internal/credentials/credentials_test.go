@@ -1,6 +1,7 @@
 package credentials
 
 import (
+	"encoding/base64"
 	"os"
 	"strings"
 	"testing"
