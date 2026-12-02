@@ -146,21 +146,24 @@ func TestStoreProcessLockPreventsConcurrentOpen(t *testing.T) {
 
 func TestRestoreFromBackupRejectsCorruptAndInsecureSourcesWithoutChangingLiveState(t *testing.T) {
 	root := t.TempDir()
-	active, err := Open(filepath.Join(root, "active.db"))
+	databasePath:=filepath.Join(root,"active.db")
+	active, err := Open(databasePath)
 	if err != nil { t.Fatal(err) }
-	defer active.Close()
 	original := model.State{Version:model.StateVersion, Settings:model.Settings{SubtitleLanguageTag:"zh-CN"}}
 	if err := active.Save(original); err != nil { t.Fatal(err) }
+	if err:=active.Close();err!=nil{t.Fatal(err)}
 
 	corrupt := filepath.Join(root, "corrupt.db")
 	if err := os.WriteFile(corrupt, []byte("not a sqlite database"), 0o600); err != nil { t.Fatal(err) }
-	if err := active.RestoreFromBackup(corrupt); err == nil { t.Fatal("corrupt backup was accepted") }
+	if err := RestoreDatabase(databasePath,corrupt); err == nil { t.Fatal("corrupt backup was accepted") }
 
 	insecure := filepath.Join(root, "insecure.db")
 	if err := os.WriteFile(insecure, []byte("not used"), 0o644); err != nil { t.Fatal(err) }
-	if err := active.RestoreFromBackup(insecure); err == nil { t.Fatal("insecure backup permissions were accepted") }
+	if err := RestoreDatabase(databasePath,insecure); err == nil { t.Fatal("insecure backup permissions were accepted") }
 
-	got, found, err := active.Load()
+	reopened,err:=Open(databasePath);if err!=nil{t.Fatal(err)}
+	defer reopened.Close()
+	got, found, err := reopened.Load()
 	if err != nil || !found || !reflect.DeepEqual(got, original) {
 		t.Fatalf("failed restore changed live state: found=%v got=%#v err=%v", found, got, err)
 	}
