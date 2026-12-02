@@ -128,7 +128,7 @@ func (m *Manager) OpenSettings(settings model.ProviderSettings) (model.ProviderS
 		id := settings.Custom[i].ID
 		for _, field := range []struct{ name string; value *string }{
 			{"cookie", &settings.Custom[i].Cookie}, {"token", &settings.Custom[i].Token},
-			{"api_key", &settings.Custom[i].APIKey}, {"password", &settings.Custom[i].Password},
+			{"api_key", &settings.Custom[i].APIKey}, {"username", &settings.Custom[i].Username}, {"password", &settings.Custom[i].Password},
 		} {
 			*field.value, err = m.open(id, field.name, *field.value)
 			if err != nil { return settings, err }
@@ -159,7 +159,7 @@ func (m *Manager) RequiredKeyIDs(settings model.ProviderSettings) []string {
 	return result
 }
 func providerValues(s model.ProviderSettings) []string {
-	values := []string{s.OpenSubtitles.APIKey,s.OpenSubtitles.Password,s.ASSRT.Token,s.SubHD.Cookie}
+	values := []string{s.OpenSubtitles.Username,s.OpenSubtitles.APIKey,s.OpenSubtitles.Password,s.ASSRT.Token,s.SubHD.Cookie}
 	for _, p := range s.Custom { values=append(values,p.Cookie,p.Token,p.APIKey,p.Username,p.Password) }
 	return values
 }

@@ -1642,9 +1642,9 @@ func (m *Manager) redactError(err error) error {
 }
 
 func collectSensitiveValues(settings model.Settings, providers model.ProviderSettings) []string {
-	values := []string{providers.SubHD.Cookie, providers.ASSRT.Token, providers.OpenSubtitles.APIKey, providers.OpenSubtitles.Password}
+	values := []string{providers.SubHD.Cookie, providers.ASSRT.Token, providers.OpenSubtitles.Username, providers.OpenSubtitles.APIKey, providers.OpenSubtitles.Password}
 	for _, provider := range providers.Custom {
-		values = append(values, provider.Cookie, provider.Token, provider.APIKey, provider.Password)
+		values = append(values, provider.Cookie, provider.Token, provider.APIKey, provider.Username, provider.Password)
 	}
 	for _, raw := range []string{settings.ProxyURL, providers.SubHD.BaseURL, providers.ASSRT.BaseURL, providers.OpenSubtitles.BaseURL} {
 		values = append(values, sensitiveURLValues(raw)...)
