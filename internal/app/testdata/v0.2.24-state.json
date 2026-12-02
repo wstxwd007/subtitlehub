@@ -59,7 +59,8 @@
         "enabled": true,
         "base_url": "https://api.assrt.net",
         "mirror_urls": [],
-        "token": "v024-fixture-custom-token"
+        "token": "v024-fixture-custom-token",
+      "username": "v024-fixture-custom-user"
       }
     ],
     "removed_providers": [],

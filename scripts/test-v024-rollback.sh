@@ -33,7 +33,9 @@ func main() {
 	if providers.ASSRT.Token != "v024-fixture-assrt-token" ||
 		providers.SubHD.Cookie != "v024-fixture-subhd-cookie" ||
 		providers.OpenSubtitles.APIKey != "v024-fixture-opensubtitles-api-key" ||
-		providers.Custom[0].Token != "v024-fixture-custom-token" {
+		providers.OpenSubtitles.Username != "v024-fixture-user" ||
+		providers.Custom[0].Token != "v024-fixture-custom-token" ||
+		providers.Custom[0].Username != "v024-fixture-custom-user" {
 		panic("v0.2.24 did not read the restored legacy Provider credentials")
 	}
 }

@@ -34,12 +34,12 @@ func TestV024FixtureMigratesWithRestorablePreEncryptionSQLiteBackup(t *testing.T
 	if err != nil { t.Fatalf("upgrade v0.2.24 fixture: %v",err) }
 	config := application.Configuration().Providers
 	if config.ASSRT.Token != "v024-fixture-assrt-token" || config.SubHD.Cookie != "v024-fixture-subhd-cookie" ||
-		config.OpenSubtitles.APIKey != "v024-fixture-opensubtitles-api-key" || config.Custom[0].Token != "v024-fixture-custom-token" {
+		config.OpenSubtitles.APIKey != "v024-fixture-opensubtitles-api-key" || config.OpenSubtitles.Username != "v024-fixture-user" || config.Custom[0].Token != "v024-fixture-custom-token" || config.Custom[0].Username != "v024-fixture-custom-user" {
 		t.Fatalf("provider credentials changed during migration: %#v",config)
 	}
 	raw, found, err := application.store.Load()
 	if err != nil || !found { t.Fatalf("load encrypted state: found=%v err=%v",found,err) }
-	for _, value := range []string{raw.Providers.ASSRT.Token,raw.Providers.SubHD.Cookie,raw.Providers.OpenSubtitles.APIKey,raw.Providers.Custom[0].Token} {
+	for _, value := range []string{raw.Providers.ASSRT.Token,raw.Providers.SubHD.Cookie,raw.Providers.OpenSubtitles.APIKey,raw.Providers.OpenSubtitles.Username,raw.Providers.Custom[0].Token,raw.Providers.Custom[0].Username} {
 		if !strings.HasPrefix(value,"shcred:v1:") { t.Fatalf("credential was not encrypted at rest: %q",value) }
 	}
 	matches, err := filepath.Glob(filepath.Join(root,"backups","pre-migration-*.db"))
@@ -64,7 +64,7 @@ func TestV024FixtureMigratesWithRestorablePreEncryptionSQLiteBackup(t *testing.T
 	defer restored.Close()
 	restoredState,found,err:=restored.Load()
 	if err!=nil||!found{t.Fatalf("read restored legacy state: found=%v err=%v",found,err)}
-	if restoredState.Providers.ASSRT.Token!="v024-fixture-assrt-token"||restoredState.Providers.OpenSubtitles.Password!="v024-fixture-opensubtitles-password" {
+	if restoredState.Providers.ASSRT.Token!="v024-fixture-assrt-token"||restoredState.Providers.OpenSubtitles.Password!="v024-fixture-opensubtitles-password" || restoredState.Providers.OpenSubtitles.Username!="v024-fixture-user" || restoredState.Providers.Custom[0].Username!="v024-fixture-custom-user" {
 		t.Fatalf("restored legacy credentials differ from v0.2.24 fixture: %#v",restoredState.Providers)
 	}
 }
