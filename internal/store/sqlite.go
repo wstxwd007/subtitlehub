@@ -493,7 +493,8 @@ func BackupDatabaseOnline(sourcePath, destination string) (model.State, error) {
 		if targetDB!=nil{_ = C.sqlite3_close(targetDB)}
 		return empty,fmt.Errorf("open backup staging database: sqlite code %d",int(rc))
 	}
-	backup:=C.sqlite3_backup_init(targetDB,C.CString("main"),sourceDB,C.CString("main"))
+	mainName:=C.CString("main");defer C.free(unsafe.Pointer(mainName))
+	backup:=C.sqlite3_backup_init(targetDB,mainName,sourceDB,mainName)
 	if backup==nil{
 		message:=C.GoString(C.sqlite3_errmsg(targetDB));_ = C.sqlite3_close(targetDB)
 		return empty,fmt.Errorf("initialize online SQLite backup: %s",message)
@@ -521,7 +522,8 @@ finishOnlineBackup:
 	file,err:=os.OpenFile(tmpPath,os.O_RDONLY,0);if err!=nil{return empty,err}
 	if err:=file.Sync();err!=nil{file.Close();return empty,err}
 	if err:=file.Close();err!=nil{return empty,err}
-	if err:=os.Rename(tmpPath,target);err!=nil{return empty,fmt.Errorf("publish backup file: %w",err)}
+	if err:=os.Link(tmpPath,target);err!=nil{return empty,fmt.Errorf("publish backup file without overwriting an existing destination: %w",err)}
+	if err:=os.Remove(tmpPath);err!=nil{os.Remove(target);return empty,err}
 	dir,err:=os.Open(filepath.Dir(target));if err!=nil{os.Remove(target);return empty,err}
 	if err:=dir.Sync();err!=nil{dir.Close();os.Remove(target);return empty,err}
 	dir.Close()
@@ -539,6 +541,14 @@ func readStateFromDatabase(path string) (model.State,error) {
 		return state,fmt.Errorf("open backup for validation: sqlite code %d",int(rc))
 	}
 	defer C.sqlite3_close(db)
+	query:=C.CString("PRAGMA integrity_check");defer C.free(unsafe.Pointer(query))
+	var integrityStmt *C.sqlite3_stmt
+	if rc:=C.sqlite3_prepare_v2(db,query,-1,&integrityStmt,nil);rc!=sqliteOK{return state,errors.New("prepare backup integrity check failed")}
+	integrityRC:=int(C.sqlite3_step(integrityStmt))
+	integrityText:=""
+	if integrityRC==sqliteRow{if value:=C.sqlite3_column_text(integrityStmt,0);value!=nil{integrityText=C.GoString((*C.char)(unsafe.Pointer(value)))}}
+	C.sqlite3_finalize(integrityStmt)
+	if integrityRC!=sqliteRow||integrityText!="ok"{return state,fmt.Errorf("backup failed SQLite integrity check: %s",integrityText)}
 	query:=C.CString("SELECT data FROM app_state WHERE id = 1");defer C.free(unsafe.Pointer(query))
 	var stmt *C.sqlite3_stmt
 	if rc:=C.sqlite3_prepare_v2(db,query,-1,&stmt,nil);rc!=sqliteOK{return state,errors.New("backup has no compatible application state table")}

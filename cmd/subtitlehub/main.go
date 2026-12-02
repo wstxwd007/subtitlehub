@@ -2,6 +2,7 @@ package main
 
 import (
  "context"
+	"encoding/json"
  "errors"
  "fmt"
  "log/slog"
@@ -76,10 +77,27 @@ func runAdminCommand(args []string) error {
  if operation=="backup" {
   if destinationPath=="" { return errors.New("usage: subtitlehub admin backup --destination /data/backups/state.db [--data-dir /data]") }
   if backupPath!="" { return errors.New("--backup is not valid with admin backup") }
-  application,err:=app.Open(dataDir,newLogger());if err!=nil{return fmt.Errorf("open application for backup: %w",err)}
-  backupErr:=application.BackupTo(destinationPath)
-  closeErr:=application.Close()
-  if backupErr!=nil{return backupErr};return closeErr
+  state,err:=store.BackupDatabaseOnline(filepath.Join(dataDir,"subtitlehub.db"),destinationPath)
+  if err!=nil{return fmt.Errorf("create consistent SQLite backup: %w",err)}
+  requiredKeyIDs:=[]string{}
+  encrypted:=credentials.ContainsEncrypted(state.Providers)||credentials.IsEncryptedValue(state.Settings.ProxyURL)
+  plaintext:=credentials.ContainsPlaintext(state.Providers)||credentials.IsPlaintextValue(state.Settings.ProxyURL)
+  if encrypted {
+   keyManager,openErr:=credentials.Open(filepath.Join(dataDir,"provider-keys.json"),true)
+   if openErr!=nil{os.Remove(destinationPath);return fmt.Errorf("backup keyring validation failed: %w",openErr)}
+   if _,openErr=keyManager.OpenSettings(state.Providers);openErr!=nil{os.Remove(destinationPath);return fmt.Errorf("backup Provider credential validation failed: %w",openErr)}
+   if _,openErr=keyManager.OpenProxyURL(state.Settings.ProxyURL);openErr!=nil{os.Remove(destinationPath);return fmt.Errorf("backup proxy credential validation failed: %w",openErr)}
+   requiredKeyIDs=keyManager.RequiredKeyIDsForState(state)
+  }
+  manifest:=struct{
+   FormatVersion int `json:"format_version"`
+   StateVersion int `json:"state_version"`
+   RequiredKeyIDs []string `json:"required_key_ids"`
+   PlaintextCredentials bool `json:"plaintext_credentials"`
+  }{1,state.Version,requiredKeyIDs,plaintext}
+  manifestBytes,err:=json.Marshal(manifest);if err!=nil{os.Remove(destinationPath);return err}
+  if err:=writeExclusiveAtomic(destinationPath+".manifest.json",manifestBytes,0o600);err!=nil{os.Remove(destinationPath);return fmt.Errorf("write backup manifest: %w",err)}
+  return nil
  }
  if destinationPath!="" { return errors.New("--destination is only valid with admin backup") }
  if operation=="restore" {
@@ -117,3 +135,21 @@ func newLogger()*slog.Logger{
  return slog.New(slog.NewTextHandler(os.Stdout,options))
 }
 func env(key,fallback string)string{if value:=strings.TrimSpace(os.Getenv(key));value!=""{return value};return fallback}
+
+func writeExclusiveAtomic(path string,data []byte,mode os.FileMode) error {
+	dir:=filepath.Dir(path)
+	if err:=os.MkdirAll(dir,0o700);err!=nil{return err}
+	tmp,err:=os.CreateTemp(dir,".subtitlehub-manifest-*")
+	if err!=nil{return err}
+	name:=tmp.Name()
+	defer os.Remove(name)
+	if err:=tmp.Chmod(mode);err!=nil{tmp.Close();return err}
+	if _,err:=tmp.Write(data);err!=nil{tmp.Close();return err}
+	if err:=tmp.Sync();err!=nil{tmp.Close();return err}
+	if err:=tmp.Close();err!=nil{return err}
+	if err:=os.Link(name,path);err!=nil{return fmt.Errorf("backup manifest already exists or cannot be created: %w",err)}
+	if err:=os.Remove(name);err!=nil{os.Remove(path);return err}
+	d,err:=os.Open(dir);if err!=nil{os.Remove(path);return err}
+	defer d.Close()
+	return d.Sync()
+}
