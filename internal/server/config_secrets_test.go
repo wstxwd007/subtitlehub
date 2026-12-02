@@ -117,6 +117,24 @@ func TestAdminConfigNeverReturnsProviderSecretValues(t *testing.T) {
 		!strings.Contains(persisted.Settings.ProxyURL, "token=proxy-token-canary") {
 		t.Fatalf("saving the secret-safe config response erased proxy credentials: %q", persisted.Settings.ProxyURL)
 	}
+	var nested map[string]any
+	if err:=json.Unmarshal(envelope.Data,&nested);err!=nil{t.Fatal(err)}
+	providers:=nested["providers"].(map[string]any)
+	openSub:=providers["opensubtitles"].(map[string]any)
+	openSub["username"]="nested-username-bypass-canary"
+	openSub["api_key"]="nested-api-key-bypass-canary"
+	custom:=providers["custom"].([]any)[0].(map[string]any)
+	custom["username"]="nested-custom-username-bypass-canary"
+	custom["password"]="nested-custom-password-bypass-canary"
+	bypassBody,err:=json.Marshal(nested);if err!=nil{t.Fatal(err)}
+	bypassRequest:=httptest.NewRequest(http.MethodPut,"/api/admin/config",bytes.NewReader(bypassBody))
+	bypassRequest.Header.Set("Content-Type","application/json")
+	bypassResponse:=httptest.NewRecorder()
+	New(application,"test",nil).Handler().ServeHTTP(bypassResponse,bypassRequest)
+	if bypassResponse.Code!=http.StatusBadRequest{t.Fatalf("generic config API accepted nested credential injection: %d %s",bypassResponse.Code,bypassResponse.Body.String())}
+	if application.Configuration().Providers.OpenSubtitles.Username!="opensubtitles-account-canary"||application.Configuration().Providers.Custom[0].Username!="custom-account-name"{
+		t.Fatal("rejected nested credential update changed stored usernames")
+	}
 	if persisted.Providers.OpenSubtitles.BaseURL != "https://opensubtitles-user:opensubtitles-pass@api.example.test/v1?api_key=opensubtitles-url-key-canary#opensubtitles-fragment-canary" ||
 		persisted.Providers.ASSRT.BaseURL != "https://assrt.example.test/api?access_token=assrt-url-token-canary" ||
 		persisted.Providers.SubHD.BaseURL != "https://subhd.example.test?cookie=subhd-url-cookie-canary" ||
