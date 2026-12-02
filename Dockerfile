@@ -35,7 +35,13 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -o /out/subtitlehub ./cmd/subtitlehub
 
 FROM ${RUNTIME_IMAGE}
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache && \
+    apk add --no-cache \
+      "busybox>=1.37.0-r32" \
+      "busybox-binsh>=1.37.0-r32" \
+      "ssl_client>=1.37.0-r32" \
+      "libcrypto3>=3.5.10-r0" \
+      "libssl3>=3.5.10-r0" \
       7zip \
       ca-certificates \
       ffmpeg \
