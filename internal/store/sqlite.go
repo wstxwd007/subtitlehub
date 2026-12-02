@@ -549,9 +549,9 @@ func readStateFromDatabase(path string) (model.State,error) {
 	if integrityRC==sqliteRow{if value:=C.sqlite3_column_text(integrityStmt,0);value!=nil{integrityText=C.GoString((*C.char)(unsafe.Pointer(value)))}}
 	C.sqlite3_finalize(integrityStmt)
 	if integrityRC!=sqliteRow||integrityText!="ok"{return state,fmt.Errorf("backup failed SQLite integrity check: %s",integrityText)}
-	query:=C.CString("SELECT data FROM app_state WHERE id = 1");defer C.free(unsafe.Pointer(query))
+	stateQuery:=C.CString("SELECT data FROM app_state WHERE id = 1");defer C.free(unsafe.Pointer(stateQuery))
 	var stmt *C.sqlite3_stmt
-	if rc:=C.sqlite3_prepare_v2(db,query,-1,&stmt,nil);rc!=sqliteOK{return state,errors.New("backup has no compatible application state table")}
+	if rc:=C.sqlite3_prepare_v2(db,stateQuery,-1,&stmt,nil);rc!=sqliteOK{return state,errors.New("backup has no compatible application state table")}
 	rc:=int(C.sqlite3_step(stmt))
 	if rc!=sqliteRow{C.sqlite3_finalize(stmt);return state,errors.New("backup has no application state row")}
 	value:=C.sqlite3_column_text(stmt,0)
