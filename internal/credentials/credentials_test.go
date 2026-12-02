@@ -71,3 +71,26 @@ func TestBackupManifestRequiresEveryReferencedKeyVersion(t *testing.T) {
 	write([]string{},true)
 	if err:=ValidateBackupKeyVersions(manifestPath,root+"/missing-keyring.json");err!=nil{t.Fatalf("legacy plaintext backup should not require an encryption key: %v",err)}
 }
+
+func TestNonceRandomnessAndKeyringPermissions(t *testing.T) {
+	path:=t.TempDir()+"/provider-keys.json"
+	manager,err:=Open(path,false);if err!=nil{t.Fatal(err)}
+	info,err:=os.Stat(path);if err!=nil{t.Fatal(err)}
+	if got:=info.Mode().Perm();got!=0o600{t.Fatalf("keyring permissions=%04o, want 0600",got)}
+	state:=model.ProviderSettings{ASSRT:model.ASSRTSettings{Token:"same-secret-value"}}
+	first,err:=manager.Seal(state);if err!=nil{t.Fatal(err)}
+	second,err:=manager.Seal(state);if err!=nil{t.Fatal(err)}
+	if first.ASSRT.Token==second.ASSRT.Token{t.Fatal("AES-GCM reused a nonce for identical plaintext")}
+	if !strings.HasPrefix(first.ASSRT.Token,envelopePrefix){t.Fatal("missing versioned ciphertext envelope")}
+	keyringBytes,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
+	if strings.Contains(string(keyringBytes),"same-secret-value"){t.Fatal("keyring unexpectedly contains provider plaintext")}
+	if _,err:=manager.OpenSettings(first);err!=nil{t.Fatalf("first random nonce did not decrypt: %v",err)}
+	if _,err:=manager.OpenSettings(second);err!=nil{t.Fatalf("second random nonce did not decrypt: %v",err)}
+}
+
+func TestUnknownCiphertextVersionFailsClosed(t *testing.T) {
+	manager,err:=Open(t.TempDir()+"/keys.json",false);if err!=nil{t.Fatal(err)}
+	sealed,err:=manager.Seal(model.ProviderSettings{ASSRT:model.ASSRTSettings{Token:"versioned-secret"}});if err!=nil{t.Fatal(err)}
+	sealed.ASSRT.Token=strings.Replace(sealed.ASSRT.Token,"shcred:v1:","shcred:v2:",1)
+	if _,err:=manager.OpenSettings(sealed);err==nil{t.Fatal("unknown ciphertext version was accepted")}
+}
