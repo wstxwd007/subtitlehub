@@ -199,3 +199,12 @@ func TestOpenSecuresDatabaseFilePermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifiedBackupIsStandaloneWithoutWALSidecars(t *testing.T) {
+ root:=t.TempDir();db,err:=Open(filepath.Join(root,"state.db"));if err!=nil{t.Fatal(err)};defer db.Close()
+ if err:=db.Save(model.State{Version:model.StateVersion});err!=nil{t.Fatal(err)}
+ paths:=[]string{filepath.Join(root,"internal.db"),filepath.Join(root,"online.db")}
+ if err:=db.BackupTo(paths[0]);err!=nil{t.Fatal(err)}
+ if _,err:=BackupDatabaseOnline(filepath.Join(root,"state.db"),paths[1]);err!=nil{t.Fatal(err)}
+ for _,p:=range paths{if _,err:=ReadState(p);err!=nil{t.Fatal(err)};for _,suffix:=range []string{"-wal","-shm","-journal"}{if _,err:=os.Lstat(p+suffix);!os.IsNotExist(err){t.Fatalf("backup validation left unexpected sidecar %s: %v",suffix,err)}}}
+}

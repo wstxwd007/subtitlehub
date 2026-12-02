@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { buildConfigUpdate, credentialEndpoints } from './config-update';
   import { onMount, tick } from 'svelte';
   import { mediaRefreshRetryDelay, normalizeArray, normalizeMediaItems, normalizeOverviewResponse } from './admin-state';
   import { buildMediaPageModel, mediaUnitItems, mediaUnitPoster } from './media-browser';
@@ -165,6 +166,7 @@
   };
 
   type Config = {
+    revision: number;
     settings: Settings;
     proxy_credentials_configured: boolean;
     providers: {
@@ -446,6 +448,7 @@
   let sidebarMediaQuery: MediaQueryList | undefined;
   let overview: Overview | null = null;
   let config: Config | null = null;
+  let savedCredentialEndpoints: Record<string, string> = Object.create(null);
   let tasks: Task[] = [];
   let downloads: DownloadRecord[] = [];
   let authReady = false;
@@ -750,7 +753,7 @@
   }
 
   function normalizeConfigCollections(value: Config): Config {
-    if (!value?.settings || !value?.providers || !value.providers.subhd) {
+    if (!value?.settings || !value?.providers || !value.providers.subhd || !Number.isSafeInteger(value.revision) || value.revision < 1) {
       throw new Error('服务设置响应格式无效');
     }
     return {
@@ -805,6 +808,7 @@
     const configured = (id: string, field: string) => Boolean(providerCredentialStatuses.find((item) => item.id === id)?.configured?.[field]);
     config = {
       ...config,
+      proxy_credentials_configured: configured('@proxy', 'url'),
       providers: {
         ...config.providers,
         subhd: { ...config.providers.subhd, cookie_configured: configured('subhd', 'cookie') },
@@ -828,11 +832,32 @@
   }
 
   async function refreshProviderCredentialStatuses() {
-    const response = await api<{ providers: ProviderCredentialStatus[] }>('/api/admin/providers/credentials');
+    const response = await api<{ revision: number; providers: ProviderCredentialStatus[] }>('/api/admin/providers/credentials');
+    if (!config || response.revision !== config.revision) throw new Error('配置已变化，请重新加载后再试');
     applyProviderCredentialStatuses(response?.providers || []);
   }
 
+  function credentialActionRevision(providerID: string): number | null {
+    if (!config || saving || credentialSaving) return null;
+    const endpoint = credentialEndpoints(config)[providerID];
+    if (!endpoint || endpoint !== savedCredentialEndpoints[providerID]) {
+      notify('请先保存字幕源或代理地址，再更新凭据', 'error');
+      return null;
+    }
+    return config.revision;
+  }
+
+  function applyCredentialMutation(response: { revision: number; providers: ProviderCredentialStatus[] }, previous: number) {
+    if (!config || config.revision !== previous || response.revision !== previous + 1) {
+      throw new Error('凭据请求已返回，但配置可能再次发生变化，请重新加载确认');
+    }
+    config = { ...config, revision: response.revision };
+    applyProviderCredentialStatuses(response.providers || []);
+  }
+
   async function saveProviderCredential(providerID: string, field: string) {
+    const revision = credentialActionRevision(providerID);
+    if (revision === null) return;
     const key = credentialDraftKey(providerID, field);
     const value = credentialDraftValue(providerID, field);
     if (!value.trim()) {
@@ -841,11 +866,11 @@
     }
     credentialSaving = key;
     try {
-      const response = await api<{ providers: ProviderCredentialStatus[] }>('/api/admin/providers/' + encodeURIComponent(providerID) + '/credentials', {
+      const response = await api<{ revision: number; providers: ProviderCredentialStatus[] }>('/api/admin/providers/' + encodeURIComponent(providerID) + '/credentials', {
         method: 'PUT',
-        body: JSON.stringify({ field, action: 'replace', value })
+        body: JSON.stringify({ revision, field, action: 'replace', value })
       });
-      applyProviderCredentialStatuses(response?.providers || []);
+      applyCredentialMutation(response, revision);
       credentialDrafts = { ...credentialDrafts, [key]: '' };
       notify('凭据已安全更新；页面不会回显敏感内容', 'success');
     } catch (error) {
@@ -856,16 +881,18 @@
   }
 
   async function clearProviderCredential(providerID: string, field: string) {
+    const revision = credentialActionRevision(providerID);
+    if (revision === null) return;
     const key = credentialDraftKey(providerID, field);
     if (!credentialIsConfigured(providerID, field)) return;
     if (!window.confirm('确定清除该 Provider 凭据吗？')) return;
     credentialSaving = key;
     try {
-      const response = await api<{ providers: ProviderCredentialStatus[] }>('/api/admin/providers/' + encodeURIComponent(providerID) + '/credentials', {
+      const response = await api<{ revision: number; providers: ProviderCredentialStatus[] }>('/api/admin/providers/' + encodeURIComponent(providerID) + '/credentials', {
         method: 'PUT',
-        body: JSON.stringify({ field, action: 'clear' })
+        body: JSON.stringify({ revision, field, action: 'clear' })
       });
-      applyProviderCredentialStatuses(response?.providers || []);
+      applyCredentialMutation(response, revision);
       credentialDrafts = { ...credentialDrafts, [key]: '' };
       notify('凭据已清除', 'success');
     } catch (error) {
@@ -881,6 +908,7 @@
     configError = '';
     try {
 	  config = normalizeConfigCollections(await api<Config>('/api/admin/config'));
+      savedCredentialEndpoints = credentialEndpoints(config);
       await refreshProviderCredentialStatuses();
       config.settings.minimum_match_grade = minimumGrade(config.settings.minimum_match_grade);
 	  config.providers.subhd.timeout_seconds = config.providers.subhd.timeout_seconds || 30;
@@ -1322,7 +1350,7 @@
   }
 
   async function saveConfig() {
-    if (!config) return;
+    if (!config || saving || credentialSaving) return;
 	const invalidProviderName = (config.providers.custom || []).find((provider) => {
 		const length = Array.from((provider.name || '').trim()).length;
 		return length < 1 || length > 40;
@@ -1337,20 +1365,12 @@
     config.settings.preferred_languages = splitValues(preferredLanguagesText);
     config.settings.preferred_formats = splitValues(preferredFormatsText);
     try {
-      const configPayload: Config = {
-        ...config,
-        providers: {
-          ...config.providers,
-          subhd: { ...config.providers.subhd, cookie: '' },
-          assrt: { ...config.providers.assrt, token: '' },
-          opensubtitles: { ...config.providers.opensubtitles, api_key: '', password: '' },
-          custom: (config.providers.custom || []).map((provider) => ({ ...provider, cookie: '', token: '', api_key: '', password: '' }))
-        }
-      };
+      const configPayload = buildConfigUpdate(config);
       config = normalizeConfigCollections(await api<Config>('/api/admin/config', {
         method: 'PUT',
         body: JSON.stringify(configPayload)
       }));
+      savedCredentialEndpoints = credentialEndpoints(config);
       await refreshProviderCredentialStatuses();
       mediaRootsText = config.settings.media_roots.join('\n');
       manualOnlyDirectoriesText = (config.settings.manual_only_directories || []).join('\n');
@@ -2770,6 +2790,7 @@
 		  {#if expandedProviders.subhd}
 		  <div class="form-grid">
 			<label><span>主地址</span><input bind:value={config.providers.subhd.base_url} placeholder="https://subhd.me" /></label>
+            <label class="wide"><span>地址内凭据（可选）</span><input type="password" autocomplete="new-password" value={credentialDraftValue('subhd', 'base_url')} on:input={(event) => setCredentialDraft('subhd', 'base_url', (event.currentTarget as HTMLInputElement).value)} placeholder={credentialIsConfigured('subhd', 'base_url') ? '已配置；输入完整新 URL' : '可选：带凭据的完整 URL'} /><button class="text-button" type="button" disabled={saving || Boolean(credentialSaving)} on:click={() => saveProviderCredential('subhd', 'base_url')}>保存 URL 凭据</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('subhd', 'base_url') || saving || Boolean(credentialSaving)} on:click={() => clearProviderCredential('subhd', 'base_url')}>清除 URL 凭据</button><small>先保存不含凭据的地址；凭据仅用于该已保存地址。</small></label>
 			<label><span>请求间隔（秒）</span><input type="number" min="2" max="60" bind:value={config.providers.subhd.request_interval_seconds} /><small>建议保持 3 秒或更慢；最大并发固定为 1。</small></label>
 			<label><span>请求超时（秒）</span><input type="number" min="5" max="300" bind:value={config.providers.subhd.timeout_seconds} /></label>
 			<label class="wide"><span>备用地址（每行一个）</span><textarea rows="3" value={config.providers.subhd.mirror_urls.join('\n')} on:input={updateSubHDMirrors} placeholder="https://subhd.one&#10;https://subhd.top&#10;https://subhd.cc"></textarea></label>
@@ -2794,6 +2815,7 @@
 		  {#if expandedProviders.assrt}
           <div class="form-grid">
             <label><span>上游地址</span><input bind:value={config.providers.assrt.base_url} placeholder="https://api.assrt.net" /><small>默认保持官方根地址。</small></label>
+            <label class="wide"><span>地址内凭据（可选）</span><input type="password" autocomplete="new-password" value={credentialDraftValue('assrt', 'base_url')} on:input={(event) => setCredentialDraft('assrt', 'base_url', (event.currentTarget as HTMLInputElement).value)} placeholder={credentialIsConfigured('assrt', 'base_url') ? '已配置；输入完整新 URL' : '可选：带凭据的完整 URL'} /><button class="text-button" type="button" disabled={saving || Boolean(credentialSaving)} on:click={() => saveProviderCredential('assrt', 'base_url')}>保存 URL 凭据</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('assrt', 'base_url') || saving || Boolean(credentialSaving)} on:click={() => clearProviderCredential('assrt', 'base_url')}>清除 URL 凭据</button><small>先保存不含凭据的地址；凭据仅用于该已保存地址。</small></label>
             <label><span>ASSRT Token</span><input type="password" value={credentialDraftValue('assrt', 'token')} on:input={(event) => setCredentialDraft('assrt', 'token', (event.currentTarget as HTMLInputElement).value)} autocomplete="new-password" placeholder={credentialIsConfigured('assrt', 'token') ? '已配置；输入新值以替换' : '输入上游 Token'} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey('assrt', 'token')} on:click={() => saveProviderCredential('assrt', 'token')}>保存 Token</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('assrt', 'token') || credentialSaving === credentialDraftKey('assrt', 'token')} on:click={() => clearProviderCredential('assrt', 'token')}>清除</button><small>触发上游限频时会暂停该来源，并自动改用其他字幕源。</small></label>
           </div>
 		  {/if}
@@ -2813,6 +2835,7 @@
 		  {#if expandedProviders.opensubtitles}
           <div class="form-grid">
             <label><span>API 地址</span><input bind:value={config.providers.opensubtitles.base_url} placeholder="https://api.opensubtitles.com/api/v1" /></label>
+            <label class="wide"><span>地址内凭据（可选）</span><input type="password" autocomplete="new-password" value={credentialDraftValue('opensubtitles', 'base_url')} on:input={(event) => setCredentialDraft('opensubtitles', 'base_url', (event.currentTarget as HTMLInputElement).value)} placeholder={credentialIsConfigured('opensubtitles', 'base_url') ? '已配置；输入完整新 URL' : '可选：带凭据的完整 URL'} /><button class="text-button" type="button" disabled={saving || Boolean(credentialSaving)} on:click={() => saveProviderCredential('opensubtitles', 'base_url')}>保存 URL 凭据</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('opensubtitles', 'base_url') || saving || Boolean(credentialSaving)} on:click={() => clearProviderCredential('opensubtitles', 'base_url')}>清除 URL 凭据</button><small>先保存不含凭据的地址；凭据仅用于该已保存地址。</small></label>
 			<label><span>API Key（搜索必填）</span><input type="password" value={credentialDraftValue('opensubtitles', 'api_key')} on:input={(event) => setCredentialDraft('opensubtitles', 'api_key', (event.currentTarget as HTMLInputElement).value)} autocomplete="new-password" placeholder={credentialIsConfigured('opensubtitles', 'api_key') ? '已配置；输入新值以替换' : 'OpenSubtitles API Key'} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey('opensubtitles', 'api_key')} on:click={() => saveProviderCredential('opensubtitles', 'api_key')}>保存 API Key</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('opensubtitles', 'api_key') || credentialSaving === credentialDraftKey('opensubtitles', 'api_key')} on:click={() => clearProviderCredential('opensubtitles', 'api_key')}>清除</button><small>只填写 API Key 时可以搜索，但不会用于自动下载。</small></label>
 			<label><span>用户名（下载必填）</span><input value={credentialDraftValue('opensubtitles', 'username')} on:input={(event) => setCredentialDraft('opensubtitles', 'username', (event.currentTarget as HTMLInputElement).value)} autocomplete="username" placeholder={credentialIsConfigured('opensubtitles', 'username') ? '已配置；输入新值以替换' : 'OpenSubtitles 用户名'} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey('opensubtitles', 'username')} on:click={() => saveProviderCredential('opensubtitles', 'username')}>保存用户名</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('opensubtitles', 'username') || credentialSaving === credentialDraftKey('opensubtitles', 'username')} on:click={() => clearProviderCredential('opensubtitles', 'username')}>清除</button></label>
 			<label><span>密码（下载必填）</span><input type="password" value={credentialDraftValue('opensubtitles', 'password')} on:input={(event) => setCredentialDraft('opensubtitles', 'password', (event.currentTarget as HTMLInputElement).value)} autocomplete="new-password" placeholder={credentialIsConfigured('opensubtitles', 'password') ? '已配置；输入新值以替换' : ''} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey('opensubtitles', 'password')} on:click={() => saveProviderCredential('opensubtitles', 'password')}>保存密码</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('opensubtitles', 'password') || credentialSaving === credentialDraftKey('opensubtitles', 'password')} on:click={() => clearProviderCredential('opensubtitles', 'password')}>清除</button></label>
@@ -2839,6 +2862,7 @@
 			  <label><span>显示名称</span><input value={provider.name} maxlength="40" required on:input={(event) => updateCustomProviderName(index, event)} placeholder="例如：SubHD 国内入口" /><small>只影响界面显示；稳定 ID 和 Provider 类型不会随改名变化。</small></label>
 			  <label><span>兼容协议</span><select bind:value={provider.type} on:change={() => updateCustomProviderType(index)}><option value="subhd">SubHD Web</option><option value="assrt">ASSRT 兼容</option><option value="opensubtitles">OpenSubtitles 兼容</option></select></label>
 			  <label class="wide"><span>{provider.type === 'subhd' ? '主地址' : 'API 地址'}</span><input bind:value={provider.base_url} /></label>
+            <label class="wide"><span>地址内凭据（可选）</span><input type="password" autocomplete="new-password" value={credentialDraftValue(provider.id, 'base_url')} on:input={(event) => setCredentialDraft(provider.id, 'base_url', (event.currentTarget as HTMLInputElement).value)} placeholder={credentialIsConfigured(provider.id, 'base_url') ? '已配置；输入完整新 URL' : '可选：带凭据的完整 URL'} /><button class="text-button" type="button" disabled={saving || Boolean(credentialSaving)} on:click={() => saveProviderCredential(provider.id, 'base_url')}>保存 URL 凭据</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured(provider.id, 'base_url') || saving || Boolean(credentialSaving)} on:click={() => clearProviderCredential(provider.id, 'base_url')}>清除 URL 凭据</button><small>先保存不含凭据的地址；凭据仅用于该已保存地址。</small></label>
 			  {#if provider.type === 'assrt'}
 				<label class="wide"><span>Token</span><input type="password" value={credentialDraftValue(provider.id, 'token')} on:input={(event) => setCredentialDraft(provider.id, 'token', (event.currentTarget as HTMLInputElement).value)} autocomplete="new-password" placeholder={credentialIsConfigured(provider.id, 'token') ? '已配置；输入新值以替换' : ''} /><button class="text-button" type="button" disabled={credentialSaving === credentialDraftKey(provider.id, 'token')} on:click={() => saveProviderCredential(provider.id, 'token')}>保存 Token</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured(provider.id, 'token') || credentialSaving === credentialDraftKey(provider.id, 'token')} on:click={() => clearProviderCredential(provider.id, 'token')}>清除</button></label>
 			  {:else if provider.type === 'opensubtitles'}
@@ -2885,7 +2909,8 @@
             <label><span>首选格式</span><input bind:value={preferredFormatsText} placeholder="ass, srt, ssa" /></label>
             <label><span>字幕语言标记</span><input bind:value={config.settings.subtitle_language_tag} placeholder="zh-CN" /></label>
             <label><span>请求超时（秒）</span><input type="number" min="5" max="300" bind:value={config.settings.request_timeout_seconds} /></label>
-            <label><span>网络代理（可选）</span><input bind:value={config.settings.proxy_url} placeholder={config.proxy_credentials_configured ? '已配置；留空保持不变' : 'http://192.168.1.1:7890'} /></label>
+            <label><span>网络代理（可选）</span><input bind:value={config.settings.proxy_url} placeholder={config.proxy_credentials_configured ? '已配置凭据；留空停用代理' : 'http://192.168.1.1:7890'} /></label>
+            <label class="wide"><span>代理 URL 凭据（可选）</span><input type="password" autocomplete="new-password" value={credentialDraftValue('@proxy', 'url')} on:input={(event) => setCredentialDraft('@proxy', 'url', (event.currentTarget as HTMLInputElement).value)} placeholder={credentialIsConfigured('@proxy', 'url') ? '已配置；输入完整新 URL' : '可选：带凭据的完整 URL'} /><button class="text-button" type="button" disabled={saving || Boolean(credentialSaving)} on:click={() => saveProviderCredential('@proxy', 'url')}>保存 URL 凭据</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('@proxy', 'url') || saving || Boolean(credentialSaving)} on:click={() => clearProviderCredential('@proxy', 'url')}>清除 URL 凭据</button><small>先保存不含凭据的地址；凭据仅用于该已保存地址。</small></label>
             <label><span>最多搜索结果</span><input type="number" min="1" max="100" bind:value={config.settings.max_search_results} /></label>
           </div>
 		  <div class="credential-note">定时任务按失败次数采用 6 / 12 / 24 小时退避，不会每小时重复请求同一部无结果影片；顶部“立即扫描”会忽略等待时间，手动重新检查当前自动范围。</div>

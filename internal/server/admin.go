@@ -5,7 +5,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,181 +14,6 @@ import (
 	"github.com/wstxwd007/subtitlehub/internal/model"
 )
 
-type safeConfigResponse struct {
-	Settings model.Settings `json:"settings"`
-	ProxyCredentialsConfigured bool `json:"proxy_credentials_configured"`
-	Providers safeProviderSettings `json:"providers"`
-}
-
-type safeProviderSettings struct {
-	OpenSubtitles safeOpenSubtitlesSettings `json:"opensubtitles"`
-	ASSRT         safeASSRTSettings         `json:"assrt"`
-	SubHD         safeSubHDSettings         `json:"subhd"`
-	Custom        []safeCustomProviderSettings `json:"custom"`
-	Removed       []string `json:"removed_providers"`
-	SearchOrder   []string `json:"search_order"`
-	DownloadOrder []string `json:"download_order"`
-}
-
-type safeOpenSubtitlesSettings struct {
-	Enabled bool `json:"enabled"`
-	BaseURL string `json:"base_url"`
-	APIKey string `json:"-"`
-	APIKeyConfigured bool `json:"api_key_configured"`
-	Username string `json:"-"`
-	UsernameConfigured bool `json:"username_configured"`
-	Password string `json:"-"`
-	PasswordConfigured bool `json:"password_configured"`
-}
-
-type safeASSRTSettings struct {
-	Enabled bool `json:"enabled"`
-	BaseURL string `json:"base_url"`
-	Token string `json:"-"`
-	TokenConfigured bool `json:"token_configured"`
-}
-
-type safeSubHDSettings struct {
-	Enabled bool `json:"enabled"`
-	BaseURL string `json:"base_url"`
-	MirrorURLs []string `json:"mirror_urls"`
-	Cookie string `json:"-"`
-	CookieConfigured bool `json:"cookie_configured"`
-	RequestIntervalSeconds int `json:"request_interval_seconds"`
-	TimeoutSeconds int `json:"timeout_seconds"`
-	CooldownSeconds int `json:"cooldown_seconds"`
-}
-
-type safeCustomProviderSettings struct {
-	ID string `json:"id"`
-	Name string `json:"name"`
-	Type string `json:"type"`
-	Enabled bool `json:"enabled"`
-	BaseURL string `json:"base_url"`
-	MirrorURLs []string `json:"mirror_urls"`
-	Cookie string `json:"-"`
-	CookieConfigured bool `json:"cookie_configured"`
-	RequestIntervalSeconds int `json:"request_interval_seconds,omitempty"`
-	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
-	CooldownSeconds int `json:"cooldown_seconds,omitempty"`
-	Token string `json:"-"`
-	TokenConfigured bool `json:"token_configured"`
-	APIKey string `json:"-"`
-	APIKeyConfigured bool `json:"api_key_configured"`
-	Username string `json:"-"`
-	UsernameConfigured bool `json:"username_configured"`
-	Password string `json:"-"`
-	PasswordConfigured bool `json:"password_configured"`
-}
-
-func toSafeConfigResponse(config app.Config) safeConfigResponse {
-	providers := config.Providers
-	settings := config.Settings
-	redactedProxyURL, proxyCredentialsConfigured := redactProxyURL(settings.ProxyURL)
-	settings.ProxyURL = redactedProxyURL
-	custom := make([]safeCustomProviderSettings, 0, len(providers.Custom))
-	for _, provider := range providers.Custom {
-		custom = append(custom, safeCustomProviderSettings{
-			ID: provider.ID, Name: provider.Name, Type: provider.Type, Enabled: provider.Enabled,
-			BaseURL: app.RedactURLSecrets(provider.BaseURL), MirrorURLs: redactURLList(provider.MirrorURLs),
-			CookieConfigured: provider.Cookie != "", RequestIntervalSeconds: provider.RequestIntervalSeconds,
-			TimeoutSeconds: provider.TimeoutSeconds, CooldownSeconds: provider.CooldownSeconds,
-			TokenConfigured: provider.Token != "", APIKeyConfigured: provider.APIKey != "",
-			UsernameConfigured: provider.Username != "", PasswordConfigured: provider.Password != "",
-		})
-	}
-	return safeConfigResponse{
-		Settings: settings, ProxyCredentialsConfigured: proxyCredentialsConfigured,
-		Providers: safeProviderSettings{
-			OpenSubtitles: safeOpenSubtitlesSettings{
-				Enabled: providers.OpenSubtitles.Enabled, BaseURL: app.RedactURLSecrets(providers.OpenSubtitles.BaseURL),
-				APIKeyConfigured: providers.OpenSubtitles.APIKey != "", UsernameConfigured: providers.OpenSubtitles.Username != "",
-				PasswordConfigured: providers.OpenSubtitles.Password != "",
-			},
-			ASSRT: safeASSRTSettings{
-				Enabled: providers.ASSRT.Enabled, BaseURL: app.RedactURLSecrets(providers.ASSRT.BaseURL),
-				TokenConfigured: providers.ASSRT.Token != "",
-			},
-			SubHD: safeSubHDSettings{
-				Enabled: providers.SubHD.Enabled, BaseURL: app.RedactURLSecrets(providers.SubHD.BaseURL),
-				MirrorURLs: redactURLList(providers.SubHD.MirrorURLs),
-				CookieConfigured: providers.SubHD.Cookie != "",
-				RequestIntervalSeconds: providers.SubHD.RequestIntervalSeconds,
-				TimeoutSeconds: providers.SubHD.TimeoutSeconds, CooldownSeconds: providers.SubHD.CooldownSeconds,
-			},
-			Custom: custom, Removed: append([]string{}, providers.Removed...),
-			SearchOrder: append([]string{}, providers.SearchOrder...),
-			DownloadOrder: append([]string{}, providers.DownloadOrder...),
-		},
-	}
-}
-
-
-
-func redactURLList(values []string) []string {
-	result := make([]string, len(values))
-	for index, value := range values {
-		result[index] = app.RedactURLSecrets(value)
-	}
-	return result
-}
-
-func (config safeConfigResponse) toAppConfig() app.Config {
-	providers := config.Providers
-	custom := make([]model.CustomProviderSettings, 0, len(providers.Custom))
-	for _, provider := range providers.Custom {
-		custom = append(custom, model.CustomProviderSettings{
-			ID: provider.ID, Name: provider.Name, Type: provider.Type, Enabled: provider.Enabled,
-			BaseURL: provider.BaseURL, MirrorURLs: append([]string{}, provider.MirrorURLs...),
-			Cookie: provider.Cookie, RequestIntervalSeconds: provider.RequestIntervalSeconds,
-			TimeoutSeconds: provider.TimeoutSeconds, CooldownSeconds: provider.CooldownSeconds,
-			Token: provider.Token, APIKey: provider.APIKey, Username: provider.Username,
-			Password: provider.Password,
-		})
-	}
-	return app.Config{
-		Settings: config.Settings,
-		Providers: model.ProviderSettings{
-			OpenSubtitles: model.OpenSubtitlesSettings{
-				Enabled: providers.OpenSubtitles.Enabled, BaseURL: providers.OpenSubtitles.BaseURL,
-				APIKey: providers.OpenSubtitles.APIKey, Username: providers.OpenSubtitles.Username,
-				Password: providers.OpenSubtitles.Password,
-			},
-			ASSRT: model.ASSRTSettings{
-				Enabled: providers.ASSRT.Enabled, BaseURL: providers.ASSRT.BaseURL,
-				Token: providers.ASSRT.Token,
-			},
-			SubHD: model.SubHDSettings{
-				Enabled: providers.SubHD.Enabled, BaseURL: providers.SubHD.BaseURL,
-				MirrorURLs: append([]string{}, providers.SubHD.MirrorURLs...), Cookie: providers.SubHD.Cookie,
-				RequestIntervalSeconds: providers.SubHD.RequestIntervalSeconds,
-				TimeoutSeconds: providers.SubHD.TimeoutSeconds, CooldownSeconds: providers.SubHD.CooldownSeconds,
-			},
-			Custom: custom, Removed: append([]string{}, providers.Removed...),
-			SearchOrder: append([]string{}, providers.SearchOrder...),
-			DownloadOrder: append([]string{}, providers.DownloadOrder...),
-		},
-	}
-}
-
-func redactProxyURL(value string) (string, bool) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "", false
-	}
-	parsed, err := url.Parse(value)
-	if err != nil {
-		// A malformed value must never be echoed if it might contain credentials.
-		return "", true
-	}
-	configured := parsed.User != nil || parsed.RawQuery != ""
-	parsed.User = nil
-	parsed.RawQuery = ""
-	parsed.ForceQuery = false
-	parsed.Fragment = ""
-	return parsed.String(), configured
-}
-
 func (s *Server) adminOverview(w http.ResponseWriter, _ *http.Request) {
 	overview := s.app.VersionedOverview(s.version)
 	overview.WebBundle = s.webBundle
@@ -197,24 +21,29 @@ func (s *Server) adminOverview(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) adminConfig(w http.ResponseWriter, _ *http.Request) {
-	writeAPI(w, http.StatusOK, toSafeConfigResponse(s.app.Configuration()))
+	config, revision := s.app.ConfigurationSnapshot()
+	writeAPI(w, http.StatusOK, toSafeConfigResponse(config, revision))
 }
-
 func (s *Server) adminUpdateConfig(w http.ResponseWriter, r *http.Request) {
-	var request safeConfigResponse
+	var request configUpdateRequest
 	if err := decodeJSON(r, &request); err != nil {
+		writeAPIError(w, http.StatusBadRequest, errors.New("配置请求无效；请重新加载，不得提交凭据或展示字段"))
+		return
+	}
+	config, err := request.publicConfig()
+	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err)
 		return
 	}
-	if providerURLsContainCredentials(request.Providers) {
-		writeAPIError(w,http.StatusBadRequest,errors.New("Provider URL credentials must use the dedicated credential interface"))
+	if err := s.app.UpdatePublicConfiguration(config, request.Revision); err != nil {
+		if errors.Is(err, app.ErrConfigurationConflict) {
+			writeAPIError(w, http.StatusConflict, app.ErrConfigurationConflict)
+			return
+		}
+		writeAPIError(w, http.StatusBadRequest, errors.New("配置更新失败；请检查媒体路径、字幕源地址及凭据更新方式"))
 		return
 	}
-	if err := s.app.UpdateConfiguration(request.toAppConfig()); err != nil {
-		writeAPIError(w, http.StatusBadRequest, err)
-		return
-	}
-	writeAPI(w, http.StatusOK, toSafeConfigResponse(s.app.Configuration()))
+	s.adminConfig(w, r)
 }
 
 func (s *Server) adminSearch(w http.ResponseWriter, r *http.Request) {
@@ -459,51 +288,4 @@ func (s *Server) adminProviderTestOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAPI(w, http.StatusOK, status)
-}
-
-func providerURLsContainCredentials(providers safeProviderSettings) bool {
-	values := []string{providers.OpenSubtitles.BaseURL, providers.ASSRT.BaseURL, providers.SubHD.BaseURL}
-	values = append(values, providers.SubHD.MirrorURLs...)
-	for _, provider := range providers.Custom {
-		values = append(values, provider.BaseURL)
-		values = append(values, provider.MirrorURLs...)
-	}
-	for _, value := range values {
-		if providerURLContainsUnredactedCredentials(value) {
-			return true
-		}
-	}
-	return false
-}
-
-// A GET /api/admin/config response deliberately masks URL query credentials.
-// Permit that exact masked representation to round-trip through the general
-// settings form, while still rejecting user-supplied credential values.
-func providerURLContainsUnredactedCredentials(value string) bool {
-	parsed, err := url.Parse(value)
-	if err != nil {
-		return app.URLContainsCredentials(value)
-	}
-	if parsed.User != nil {
-		return true
-	}
-	query := parsed.Query()
-	for key, values := range query {
-		probe := (&url.URL{Scheme: "https", Host: "redaction.invalid", RawQuery: url.Values{key: values}.Encode()}).String()
-		if !app.URLContainsCredentials(probe) {
-			continue
-		}
-		for _, item := range values {
-			switch strings.TrimSpace(item) {
-			case "[REDACTED]", "REDACTED", "********", "***":
-				continue
-			default:
-				return true
-			}
-		}
-	}
-	if parsed.Fragment != "" && app.URLContainsCredentials(value) {
-		return true
-	}
-	return false
 }

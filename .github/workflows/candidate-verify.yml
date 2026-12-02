@@ -116,8 +116,37 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: false
-      - name: Create candidate checksums
-        run: sha256sum /tmp/subtitlehub-amd64.tar /tmp/subtitlehub-arm64.tar > /tmp/SHA256SUMS
+      - name: Boot isolated candidate archives (AMD64 and ARM64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="wstxwd007/subtitlehub:0.2.25-candidate.${GITHUB_SHA}"
+          for arch in amd64 arm64; do
+            docker load -i "/tmp/subtitlehub-${arch}.tar"
+            test "$(docker image inspect "$image" --format '{{.Architecture}}')" = "$arch"
+            test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+            name="subtitlehub-candidate-${arch}"
+            trap 'docker rm -fv "$name" >/dev/null 2>&1 || true' EXIT
+            docker run -d --platform "linux/${arch}" --network none --name "$name" "$image"
+            healthy=0
+            for attempt in $(seq 1 90); do
+              if docker exec "$name" /usr/local/bin/healthcheck.sh >/dev/null 2>&1; then healthy=1; break; fi
+              sleep 2
+            done
+            if [ "$healthy" != 1 ]; then docker logs --tail 60 "$name"; exit 1; fi
+            docker exec "$name" wget -qO- http://127.0.0.1/ | grep -q '/assets/'
+            docker exec "$name" wget -qO- http://127.0.0.1/api/auth/status | grep -q 'initialized'
+            # An isolated fresh installation must not allow anonymous config access.
+            if docker exec "$name" wget -qO- http://127.0.0.1/api/admin/config >/dev/null 2>&1; then exit 1; fi
+            docker rm -fv "$name"
+            trap - EXIT
+            docker image rm "$image"
+          done
+      - name: Create and verify portable candidate checksums
+        run: |
+          cd /tmp
+          sha256sum subtitlehub-amd64.tar subtitlehub-arm64.tar > SHA256SUMS
+          sha256sum -c SHA256SUMS
       - name: Upload short-lived candidate archives
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

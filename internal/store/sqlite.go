@@ -330,6 +330,7 @@ func (s *Store) RestoreFromBackup(source string) error {
 	}
 finishRestore:
 	finishRC := int(C.sqlite3_backup_finish(backup))
+	if restoreErr==nil && finishRC==sqliteOK { restoreErr=(&Store{db:stagingDB}).exec("PRAGMA journal_mode=DELETE;") }
 	closeRC := int(C.sqlite3_close(stagingDB))
 	if restoreErr != nil { return restoreErr }
 	if finishRC != sqliteOK { return fmt.Errorf("finish restore copy: sqlite code %d",finishRC) }
@@ -448,13 +449,42 @@ finishBackup:
 	if finishRC != sqliteOK {
 		return fmt.Errorf("finish sqlite backup: %s", C.GoString(C.sqlite3_errmsg(destinationDB)))
 	}
+	// The snapshot is a standalone artifact. Do not leave a WAL-mode header
+	// that makes read-only verification create orphan WAL/SHM sidecars.
+	if err := (&Store{db: destinationDB}).exec("PRAGMA journal_mode=DELETE;"); err != nil { return err }
 	if rc := int(C.sqlite3_close(destinationDB)); rc != sqliteOK {
 		return fmt.Errorf("close backup database: code %d", rc)
 	}
 	destinationDB = nil
+	if _, err := readStateFromDatabase(absolute); err != nil {
+		return fmt.Errorf("verify SQLite backup: %w", err)
+	}
+	verifiedFile, err := os.Open(absolute)
+	if err != nil {
+		return err
+	}
+	syncErr := verifiedFile.Sync()
+	closeErr := verifiedFile.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	dir, err := os.Open(filepath.Dir(absolute))
+	if err != nil {
+		return err
+	}
+	syncErr = dir.Sync()
+	closeErr = dir.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
 	return nil
 }
-
 
 func RestoreDatabase(databasePath, backupPath string) error {
 	closed := &Store{path: databasePath}
@@ -514,6 +544,7 @@ func BackupDatabaseOnline(sourcePath, destination string) (model.State, error) {
 	}
 finishOnlineBackup:
 	finishRC:=int(C.sqlite3_backup_finish(backup))
+	if backupErr==nil && finishRC==sqliteOK { backupErr=(&Store{db:targetDB}).exec("PRAGMA journal_mode=DELETE;") }
 	closeRC:=int(C.sqlite3_close(targetDB))
 	if backupErr!=nil{return empty,backupErr}
 	if finishRC!=sqliteOK{return empty,fmt.Errorf("finish online SQLite backup: sqlite code %d",finishRC)}

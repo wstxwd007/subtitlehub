@@ -280,17 +280,31 @@ func (a *App) UpdateConfiguration(config Config) error {
 }
 
 func (a *App) UpdateProviderCredential(providerID, field, action, value string) error {
+	_, revision := a.ConfigurationSnapshot()
+	return a.UpdateProviderCredentialAtRevision(providerID, field, action, value, revision)
+}
+
+func (a *App) UpdateProviderCredentialAtRevision(providerID, field, action, value string, expected uint64) error {
 	if action != "replace" && action != "clear" {
 		return errors.New("凭据操作无效")
 	}
 	if action == "replace" {
-		if strings.TrimSpace(value) == "" || isMaskedCredential(value) || len(value) > 16*1024 || strings.ContainsAny(value, "\r\n\x00") {
+		if strings.TrimSpace(value) == "" || isMaskedCredential(value) || strings.HasPrefix(value, "shcred:") || len(value) > 16*1024 || strings.ContainsAny(value, "\r\n\x00") {
 			return errors.New("凭据内容无效")
 		}
 	} else if value != "" {
 		return errors.New("清除凭据时不得提交内容")
 	}
 	config, revision := a.ConfigurationSnapshot()
+	if expected != revision {
+		return ErrConfigurationConflict
+	}
+	if field == "base_url" || strings.HasPrefix(field, "mirror_url_") || providerID == "@proxy" {
+		if err := updateURLCredential(&config, providerID, field, action, value); err != nil {
+			return err
+		}
+		return a.updateConfiguration(config, &revision, nil, true)
+	}
 	clear := make(map[string]struct{})
 	key := providerID + "." + field
 	if action == "clear" {
@@ -299,53 +313,97 @@ func (a *App) UpdateProviderCredential(providerID, field, action, value string) 
 	set := func(target *string) { *target = value }
 	switch providerID {
 	case "subhd":
-		if field != "cookie" { return errors.New("Provider 凭据字段无效") }
-		if providerIDListed(config.Providers.Removed, providerID) { return errors.New("字幕源已移除") }
+		if field != "cookie" {
+			return errors.New("Provider 凭据字段无效")
+		}
+		if providerIDListed(config.Providers.Removed, providerID) {
+			return errors.New("字幕源已移除")
+		}
 		set(&config.Providers.SubHD.Cookie)
 	case "assrt":
-		if field != "token" { return errors.New("Provider 凭据字段无效") }
-		if providerIDListed(config.Providers.Removed, providerID) { return errors.New("字幕源已移除") }
+		if field != "token" {
+			return errors.New("Provider 凭据字段无效")
+		}
+		if providerIDListed(config.Providers.Removed, providerID) {
+			return errors.New("字幕源已移除")
+		}
 		set(&config.Providers.ASSRT.Token)
 	case "opensubtitles":
-		if field != "api_key" && field != "password" && field != "username" { return errors.New("Provider 凭据字段无效") }
-		if providerIDListed(config.Providers.Removed, providerID) { return errors.New("字幕源已移除") }
-		switch field { case "api_key": set(&config.Providers.OpenSubtitles.APIKey); case "password": set(&config.Providers.OpenSubtitles.Password); case "username": set(&config.Providers.OpenSubtitles.Username) }
+		if field != "api_key" && field != "password" && field != "username" {
+			return errors.New("Provider 凭据字段无效")
+		}
+		if providerIDListed(config.Providers.Removed, providerID) {
+			return errors.New("字幕源已移除")
+		}
+		switch field {
+		case "api_key":
+			set(&config.Providers.OpenSubtitles.APIKey)
+		case "password":
+			set(&config.Providers.OpenSubtitles.Password)
+		case "username":
+			set(&config.Providers.OpenSubtitles.Username)
+		}
 	default:
 		found := false
 		for index := range config.Providers.Custom {
 			provider := &config.Providers.Custom[index]
-			if provider.ID != providerID { continue }
+			if provider.ID != providerID {
+				continue
+			}
 			found = true
 			switch provider.Type {
 			case "subhd":
-				if field != "cookie" { return errors.New("Provider 凭据字段无效") }
+				if field != "cookie" {
+					return errors.New("Provider 凭据字段无效")
+				}
 				set(&provider.Cookie)
 			case "assrt":
-				if field != "token" { return errors.New("Provider 凭据字段无效") }
+				if field != "token" {
+					return errors.New("Provider 凭据字段无效")
+				}
 				set(&provider.Token)
 			case "opensubtitles":
-				if field != "api_key" && field != "password" && field != "username" { return errors.New("Provider 凭据字段无效") }
-				switch field { case "api_key": set(&provider.APIKey); case "password": set(&provider.Password); case "username": set(&provider.Username) }
+				if field != "api_key" && field != "password" && field != "username" {
+					return errors.New("Provider 凭据字段无效")
+				}
+				switch field {
+				case "api_key":
+					set(&provider.APIKey)
+				case "password":
+					set(&provider.Password)
+				case "username":
+					set(&provider.Username)
+				}
 			default:
 				return errors.New("Provider 协议类型无效")
 			}
 			break
 		}
-		if !found { return errors.New("字幕源不存在") }
+		if !found {
+			return errors.New("字幕源不存在")
+		}
 	}
-	return a.updateConfiguration(config, &revision, clear)
+	return a.updateConfiguration(config, &revision, clear, true)
 }
 
 func isMaskedCredential(value string) bool {
- normalized:=strings.ToLower(strings.TrimSpace(value))
- if normalized=="[redacted]"||normalized=="redacted"||normalized=="(redacted)" { return true }
- runes:=[]rune(normalized)
- if len(runes)<4 { return false }
- for _,r:=range runes { if r!='*'&&r!='•'&&r!='●'&&r!='·' { return false } }
- return true
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "[redacted]" || normalized == "redacted" || normalized == "(redacted)" {
+		return true
+	}
+	runes := []rune(normalized)
+	if len(runes) == 0 {
+		return false
+	}
+	for _, r := range runes {
+		if r != '*' && r != '•' && r != '●' && r != '·' {
+			return false
+		}
+	}
+	return true
 }
 
-func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clearSecrets map[string]struct{}) error {
+func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clearSecrets map[string]struct{}, exact ...bool) error {
 	if err := validateConfiguredMediaRoots(config.Settings.MediaRoots); err != nil {
 		return err
 	}
@@ -368,66 +426,72 @@ func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clear
 	previousMediaFingerprint := mediaSettingsFingerprintFor(current.Settings)
 	previousScanFingerprint := scanAttemptFingerprint(current.Settings, current.Providers)
 	settings := normalizeSettings(config.Settings)
-	settings.ProxyURL = preserveProxyURLCredentials(current.Settings.ProxyURL, settings.ProxyURL)
 	providerSettings := normalizeProviders(config.Providers)
-	providerSettings = preserveProviderURLSecrets(current.Providers, providerSettings)
-	openSubtitlesRemoved := providerIDListed(providerSettings.Removed, "opensubtitles")
-	assrtRemoved := providerIDListed(providerSettings.Removed, "assrt")
-	subhdRemoved := providerIDListed(providerSettings.Removed, "subhd")
-	// Empty secret fields mean "leave unchanged" for existing providers. This
-	// lets the API omit credentials from responses without erasing them when
-	// the user saves unrelated settings or temporarily disables a provider.
-	if providerSettings.OpenSubtitles.APIKey == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.api_key") {
-		providerSettings.OpenSubtitles.APIKey = current.Providers.OpenSubtitles.APIKey
-	}
-	if providerSettings.OpenSubtitles.Username == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.username") {
-		providerSettings.OpenSubtitles.Username = current.Providers.OpenSubtitles.Username
-	}
-	if providerSettings.OpenSubtitles.Password == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.password") {
-		providerSettings.OpenSubtitles.Password = current.Providers.OpenSubtitles.Password
-	}
-	if providerSettings.ASSRT.Token == "" && !assrtRemoved && !isCleared("assrt.token") {
-		providerSettings.ASSRT.Token = current.Providers.ASSRT.Token
-	}
-	if providerSettings.SubHD.Cookie == "" && !subhdRemoved && !isCleared("subhd.cookie") {
-		providerSettings.SubHD.Cookie = current.Providers.SubHD.Cookie
-	}
-	currentCustom := make(map[string]model.CustomProviderSettings, len(current.Providers.Custom))
-	for _, provider := range current.Providers.Custom {
-		currentCustom[provider.ID] = provider
-	}
-	for index := range providerSettings.Custom {
-		previous, exists := currentCustom[providerSettings.Custom[index].ID]
-		if !exists {
-			continue
+	// Internal legacy callers may still use the historical omission semantics.
+	// HTTP updates and explicit credential operations use a fully resolved candidate.
+	if len(exact) == 0 || !exact[0] {
+		settings.ProxyURL = preserveProxyURLCredentials(current.Settings.ProxyURL, settings.ProxyURL)
+		providerSettings = preserveProviderURLSecrets(current.Providers, providerSettings)
+		openSubtitlesRemoved := providerIDListed(providerSettings.Removed, "opensubtitles")
+		assrtRemoved := providerIDListed(providerSettings.Removed, "assrt")
+		subhdRemoved := providerIDListed(providerSettings.Removed, "subhd")
+		// Empty secret fields mean "leave unchanged" for existing providers. This
+		// lets the API omit credentials from responses without erasing them when
+		// the user saves unrelated settings or temporarily disables a provider.
+		if providerSettings.OpenSubtitles.APIKey == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.api_key") {
+			providerSettings.OpenSubtitles.APIKey = current.Providers.OpenSubtitles.APIKey
 		}
-		if providerSettings.Custom[index].Type != previous.Type {
-			// A protocol change invalidates every credential from the previous
-			// provider type. Do not trust secret fields echoed by a stale or
-			// full-configuration client when the type changes.
-			providerSettings.Custom[index].BaseURL = RedactURLSecrets(providerSettings.Custom[index].BaseURL)
-			for mirrorIndex := range providerSettings.Custom[index].MirrorURLs { providerSettings.Custom[index].MirrorURLs[mirrorIndex] = RedactURLSecrets(providerSettings.Custom[index].MirrorURLs[mirrorIndex]) }
-			providerSettings.Custom[index].Cookie = ""
-			providerSettings.Custom[index].Token = ""
-			providerSettings.Custom[index].APIKey = ""
-			providerSettings.Custom[index].Username = ""
-			providerSettings.Custom[index].Password = ""
-			continue
+		if providerSettings.OpenSubtitles.Username == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.username") {
+			providerSettings.OpenSubtitles.Username = current.Providers.OpenSubtitles.Username
 		}
-		if providerSettings.Custom[index].Cookie == "" && !isCleared(providerSettings.Custom[index].ID+".cookie") {
-			providerSettings.Custom[index].Cookie = previous.Cookie
+		if providerSettings.OpenSubtitles.Password == "" && !openSubtitlesRemoved && !isCleared("opensubtitles.password") {
+			providerSettings.OpenSubtitles.Password = current.Providers.OpenSubtitles.Password
 		}
-		if providerSettings.Custom[index].Token == "" && !isCleared(providerSettings.Custom[index].ID+".token") {
-			providerSettings.Custom[index].Token = previous.Token
+		if providerSettings.ASSRT.Token == "" && !assrtRemoved && !isCleared("assrt.token") {
+			providerSettings.ASSRT.Token = current.Providers.ASSRT.Token
 		}
-		if providerSettings.Custom[index].APIKey == "" && !isCleared(providerSettings.Custom[index].ID+".api_key") {
-			providerSettings.Custom[index].APIKey = previous.APIKey
+		if providerSettings.SubHD.Cookie == "" && !subhdRemoved && !isCleared("subhd.cookie") {
+			providerSettings.SubHD.Cookie = current.Providers.SubHD.Cookie
 		}
-		if providerSettings.Custom[index].Username == "" && !isCleared(providerSettings.Custom[index].ID+".username") {
-			providerSettings.Custom[index].Username = previous.Username
+		currentCustom := make(map[string]model.CustomProviderSettings, len(current.Providers.Custom))
+		for _, provider := range current.Providers.Custom {
+			currentCustom[provider.ID] = provider
 		}
-		if providerSettings.Custom[index].Password == "" && !isCleared(providerSettings.Custom[index].ID+".password") {
-			providerSettings.Custom[index].Password = previous.Password
+		for index := range providerSettings.Custom {
+			previous, exists := currentCustom[providerSettings.Custom[index].ID]
+			if !exists {
+				continue
+			}
+			if providerSettings.Custom[index].Type != previous.Type {
+				// A protocol change invalidates every credential from the previous
+				// provider type. Do not trust secret fields echoed by a stale or
+				// full-configuration client when the type changes.
+				providerSettings.Custom[index].BaseURL = PublicURL(providerSettings.Custom[index].BaseURL)
+				for mirrorIndex := range providerSettings.Custom[index].MirrorURLs {
+					providerSettings.Custom[index].MirrorURLs[mirrorIndex] = PublicURL(providerSettings.Custom[index].MirrorURLs[mirrorIndex])
+				}
+				providerSettings.Custom[index].Cookie = ""
+				providerSettings.Custom[index].Token = ""
+				providerSettings.Custom[index].APIKey = ""
+				providerSettings.Custom[index].Username = ""
+				providerSettings.Custom[index].Password = ""
+				continue
+			}
+			if providerSettings.Custom[index].Cookie == "" && !isCleared(providerSettings.Custom[index].ID+".cookie") {
+				providerSettings.Custom[index].Cookie = previous.Cookie
+			}
+			if providerSettings.Custom[index].Token == "" && !isCleared(providerSettings.Custom[index].ID+".token") {
+				providerSettings.Custom[index].Token = previous.Token
+			}
+			if providerSettings.Custom[index].APIKey == "" && !isCleared(providerSettings.Custom[index].ID+".api_key") {
+				providerSettings.Custom[index].APIKey = previous.APIKey
+			}
+			if providerSettings.Custom[index].Username == "" && !isCleared(providerSettings.Custom[index].ID+".username") {
+				providerSettings.Custom[index].Username = previous.Username
+			}
+			if providerSettings.Custom[index].Password == "" && !isCleared(providerSettings.Custom[index].ID+".password") {
+				providerSettings.Custom[index].Password = previous.Password
+			}
 		}
 	}
 	manager, err := providers.NewManager(settings, providerSettings, a.logger)
@@ -476,17 +540,30 @@ func (a *App) updateConfiguration(config Config, expectedRevision *uint64, clear
 	return nil
 }
 
-
 // RedactURLSecrets removes URL userinfo, sensitive query values, and fragments
 // before provider endpoints are returned to the browser. The original values
 // remain in the durable configuration and are restored on an unchanged update.
 func URLContainsCredentials(value string) bool {
-	value=strings.TrimSpace(value)
-	if value=="" { return false }
-	parsed,err:=url.Parse(value)
-	if err!=nil { return true }
-	if parsed.User!=nil { return true }
-	for key:=range parsed.Query(){if sensitiveURLQueryKey(key){return true}}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return true
+	}
+	if parsed.User != nil || parsed.Fragment != "" {
+		return true
+	}
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return true
+	}
+	for key := range query {
+		if sensitiveURLQueryKey(key) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -514,7 +591,7 @@ func RedactURLSecrets(value string) string {
 
 func sensitiveURLQueryKey(value string) bool {
 	key := strings.ToLower(strings.NewReplacer("-", "_", ".", "_").Replace(strings.TrimSpace(value)))
-	return key == "key" || key == "apikey" || key == "api_key" ||
+	return key == "key" || key == "apikey" || key == "api_key" || key == "username" || key == "user" || key == "pwd" || key == "jwt" || key == "sid" || key == "accesskey" || strings.Contains(key, "session") ||
 		strings.HasSuffix(key, "_key") || strings.Contains(key, "token") ||
 		strings.Contains(key, "auth") || strings.Contains(key, "password") ||
 		strings.Contains(key, "passwd") || strings.Contains(key, "cookie") ||

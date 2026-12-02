@@ -94,3 +94,22 @@ func TestUnknownCiphertextVersionFailsClosed(t *testing.T) {
 	sealed.ASSRT.Token=strings.Replace(sealed.ASSRT.Token,"shcred:v1:","shcred:v2:",1)
 	if _,err:=manager.OpenSettings(sealed);err==nil{t.Fatal("unknown ciphertext version was accepted")}
 }
+
+func TestEncryptAndDecryptDoNotMutateMirrorInputs(t *testing.T) {
+ manager,err:=Open(t.TempDir()+"/keys.json",false);if err!=nil{t.Fatal(err)}
+ original:=model.ProviderSettings{SubHD:model.SubHDSettings{MirrorURLs:[]string{"https://mirror.test?token=secret"}},Custom:[]model.CustomProviderSettings{{ID:"custom-test",MirrorURLs:[]string{"https://mirror2.test?token=secret2"}}}}
+ before,_:=json.Marshal(original);sealed,err:=manager.Seal(original);if err!=nil{t.Fatal(err)};after,_:=json.Marshal(original)
+ if string(before)!=string(after){t.Fatal("Seal mutated original plaintext settings")}
+ sealedBefore,_:=json.Marshal(sealed);opened,err:=manager.OpenSettings(sealed);if err!=nil{t.Fatal(err)};sealedAfter,_:=json.Marshal(sealed);openedJSON,_:=json.Marshal(opened)
+ if string(sealedBefore)!=string(sealedAfter)||string(openedJSON)!=string(before){t.Fatal("OpenSettings mutated ciphertext or failed round trip")}
+}
+
+func TestRotationDirectorySyncFailureNeverActivatesNewKey(t *testing.T) {
+ path:=t.TempDir()+"/keys.json";manager,err:=Open(path,false);if err!=nil{t.Fatal(err)};old:=manager.CurrentKeyID()
+ manager.syncDirectoryFn=func(*os.File)error{return os.ErrInvalid}
+ if err:=manager.Rotate();err==nil{t.Fatal("expected directory sync failure")}
+ if manager.CurrentKeyID()!=old{t.Fatal("unconfirmed new key became active")}
+ sealed,err:=manager.Seal(model.ProviderSettings{ASSRT:model.ASSRTSettings{Token:"retained"}});if err!=nil{t.Fatal(err)}
+ if !strings.HasPrefix(sealed.ASSRT.Token,envelopePrefix+old+":"){t.Fatal("save used unconfirmed key")}
+ restarted,err:=Open(path,true);if err!=nil{t.Fatal(err)};opened,err:=restarted.OpenSettings(sealed);if err!=nil||opened.ASSRT.Token!="retained"{t.Fatal("restarted keyring cannot decrypt the still-durable old key")}
+}
