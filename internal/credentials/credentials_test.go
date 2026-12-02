@@ -1,6 +1,7 @@
 package credentials
 
 import (
+	"encoding/json"
 	"encoding/base64"
 	"os"
 	"strings"
@@ -50,4 +51,23 @@ func TestRotationPersistenceFailureKeepsPreviousInMemoryKey(t *testing.T) {
 	manager:=&Manager{path:blocked+"/keys.json",ring:keyring{Version:1,Current:"old",Keys:map[string]string{"old":base64.RawStdEncoding.EncodeToString(make([]byte,32))}}}
 	if err:=manager.Rotate();err==nil{t.Fatal("rotation unexpectedly persisted through a non-directory parent")}
 	if manager.CurrentKeyID()!="old"{t.Fatalf("failed keyring persistence left an unpersisted key active: %q",manager.CurrentKeyID())}
+}
+
+func TestBackupManifestRequiresEveryReferencedKeyVersion(t *testing.T) {
+	root:=t.TempDir()
+	manager,err:=Open(root+"/provider-keys.json",false);if err!=nil{t.Fatal(err)}
+	id:=manager.CurrentKeyID()
+	manifestPath:=root+"/backup.db.manifest.json"
+	write:=func(required []string, plaintext bool) {
+		t.Helper()
+		data,err:=json.Marshal(map[string]any{"format_version":1,"required_key_ids":required,"plaintext_credentials":plaintext})
+		if err!=nil{t.Fatal(err)}
+		if err:=os.WriteFile(manifestPath,data,0o600);err!=nil{t.Fatal(err)}
+	}
+	write([]string{id},false)
+	if err:=ValidateBackupKeyVersions(manifestPath,root+"/provider-keys.json");err!=nil{t.Fatalf("valid backup key version rejected: %v",err)}
+	write([]string{"missing-version"},false)
+	if err:=ValidateBackupKeyVersions(manifestPath,root+"/provider-keys.json");err==nil{t.Fatal("backup with unavailable key version was accepted")}
+	write([]string{},true)
+	if err:=ValidateBackupKeyVersions(manifestPath,root+"/missing-keyring.json");err!=nil{t.Fatalf("legacy plaintext backup should not require an encryption key: %v",err)}
 }
