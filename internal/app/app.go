@@ -137,7 +137,7 @@ func Open(dataDir string, logger *slog.Logger) (*App, error) {
 			return nil, fmt.Errorf("backup state before migration: %w", err)
 		}
 		requiredKeyIDs := []string{}
-		if keyManager != nil { requiredKeyIDs = keyManager.RequiredKeyIDs(state.Providers); if credentials.IsEncryptedValue(state.Settings.ProxyURL) { requiredKeyIDs = append(requiredKeyIDs, keyManager.RequiredKeyIDsForState(state)[len(keyManager.RequiredKeyIDs(state.Providers)): ]...) } }
+		if keyManager != nil { requiredKeyIDs = keyManager.RequiredKeyIDsForState(state) }
 		manifest := struct {
 			FormatVersion int `json:"format_version"`
 			StateVersion int `json:"state_version"`

@@ -60,13 +60,17 @@ func TestProviderCredentialsAreEncryptedAtRestAndBackupDeclaresKeyVersions(t *te
 	application, err := Open(root, logger)
 	if err != nil { t.Fatal(err) }
 	if err := application.UpdateProviderCredential("assrt", "token", "replace", "plaintext-provider-canary"); err != nil { t.Fatal(err) }
+	config := application.Configuration()
+	config.Settings.ProxyURL = "http://proxy-user-canary:proxy-password-canary@proxy.example:8080?token=proxy-token-canary"
+	if err := application.UpdateConfiguration(config); err != nil { t.Fatal(err) }
 
 	raw, found, err := application.store.Load()
 	if err != nil || !found { t.Fatalf("load persisted state: found=%v err=%v", found, err) }
 	if !strings.HasPrefix(raw.Providers.ASSRT.Token, "shcred:v1:") { t.Fatal("provider token is not encrypted in SQLite state") }
+	if !strings.HasPrefix(raw.Settings.ProxyURL, "shcred:v1:") { t.Fatal("proxy credentials are not encrypted in SQLite state") }
 	databaseBytes, err := os.ReadFile(filepath.Join(root, "subtitlehub.db"))
 	if err != nil { t.Fatal(err) }
-	if strings.Contains(string(databaseBytes), "plaintext-provider-canary") { t.Fatal("plaintext provider credential found in SQLite database") }
+	for _, secret := range []string{"plaintext-provider-canary","proxy-user-canary","proxy-password-canary","proxy-token-canary"} { if strings.Contains(string(databaseBytes), secret) { t.Fatalf("plaintext credential %q found in SQLite database",secret) } }
 
 	backupPath := filepath.Join(root, "backups", "encrypted.db")
 	if err := application.BackupTo(backupPath); err != nil { t.Fatal(err) }
@@ -86,6 +90,7 @@ func TestProviderCredentialsAreEncryptedAtRestAndBackupDeclaresKeyVersions(t *te
 	restarted, err := Open(root, logger)
 	if err != nil { t.Fatal(err) }
 	defer restarted.Close()
+	if got := restarted.Configuration().Settings.ProxyURL; got != "http://proxy-user-canary:proxy-password-canary@proxy.example:8080?token=proxy-token-canary" { t.Fatalf("proxy credentials did not survive restart: %q",got) }
 	if got := restarted.Configuration().Providers.ASSRT.Token; got != "plaintext-provider-canary" {
 		t.Fatalf("credential did not survive restart: %q", got)
 	}
