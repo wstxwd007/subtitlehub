@@ -83,6 +83,7 @@ func (m *Manager) Rotate() error {
 }
 
 func (m *Manager) Seal(settings model.ProviderSettings) (model.ProviderSettings, error) {
+	settings.Custom = append([]model.CustomProviderSettings(nil), settings.Custom...)
 	var err error
 	settings.OpenSubtitles.APIKey, err = m.seal("opensubtitles", "api_key", settings.OpenSubtitles.APIKey); if err != nil { return settings, err }
 	settings.OpenSubtitles.Password, err = m.seal("opensubtitles", "password", settings.OpenSubtitles.Password); if err != nil { return settings, err }
@@ -102,6 +103,7 @@ func (m *Manager) Seal(settings model.ProviderSettings) (model.ProviderSettings,
 }
 
 func (m *Manager) OpenSettings(settings model.ProviderSettings) (model.ProviderSettings, error) {
+	settings.Custom = append([]model.CustomProviderSettings(nil), settings.Custom...)
 	var err error
 	settings.OpenSubtitles.APIKey, err = m.open("opensubtitles", "api_key", settings.OpenSubtitles.APIKey); if err != nil { return settings, err }
 	settings.OpenSubtitles.Password, err = m.open("opensubtitles", "password", settings.OpenSubtitles.Password); if err != nil { return settings, err }
