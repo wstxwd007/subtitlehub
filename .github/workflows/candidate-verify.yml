@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   build-and-scan:
-    name: Build and scan linux/amd64 + linux/arm64 (no push)
+    name: Build and scan AMD64 + ARM64 archives (no push)
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -24,36 +24,77 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build multi-architecture OCI archive without publishing
+      - name: Build linux/amd64 Docker archive (no push)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_RECORD_RETENTION_DAYS: 1
         with:
           context: .
           file: ./Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: false
           build-args: |
             APP_VERSION=0.2.25-candidate.${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=0.2.25-candidate.${{ github.sha }}
-          outputs: type=oci,dest=/tmp/subtitlehub-candidate.oci.tar
+          outputs: type=docker,dest=/tmp/subtitlehub-amd64.tar
           cache-from: type=gha
           cache-to: type=gha,mode=min
-          provenance: true
-          sbom: true
 
-      - name: Scan candidate OCI archive (HIGH/CRITICAL block)
+      - name: Build linux/arm64 Docker archive (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_RETENTION_DAYS: 1
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/arm64
+          push: false
+          build-args: |
+            APP_VERSION=0.2.25-candidate.${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=0.2.25-candidate.${{ github.sha }}
+          outputs: type=docker,dest=/tmp/subtitlehub-arm64.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=min
+
+      - name: Scan AMD64 candidate archive (HIGH/CRITICAL block)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          input: /tmp/subtitlehub-candidate.oci.tar
+          input: /tmp/subtitlehub-amd64.tar
           scan-type: image
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: false
-          format: table
+
+      - name: Scan ARM64 candidate archive (HIGH/CRITICAL block)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: /tmp/subtitlehub-arm64.tar
+          scan-type: image
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: false
+
+      - name: Create candidate checksums
+        run: sha256sum /tmp/subtitlehub-amd64.tar /tmp/subtitlehub-arm64.tar > /tmp/SHA256SUMS
+
+      - name: Upload short-lived candidate archives
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: subtitlehub-v0.2.25-candidate-${{ github.sha }}
+          path: |
+            /tmp/subtitlehub-amd64.tar
+            /tmp/subtitlehub-arm64.tar
+            /tmp/SHA256SUMS
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
 
       - name: Candidate build summary
         if: always()
@@ -63,6 +104,6 @@ jobs:
             echo
             echo "- Source SHA: ${GITHUB_SHA}"
             echo '- Platforms: linux/amd64, linux/arm64'
-            echo '- Publishing: disabled; OCI archive remains on the ephemeral runner'
-            echo '- Vulnerability scan: see preceding Trivy step'
+            echo '- Publishing: disabled; no external registry push'
+            echo '- Artifact retention: 1 day; available only after both image scans pass'
           } >> "$GITHUB_STEP_SUMMARY"
