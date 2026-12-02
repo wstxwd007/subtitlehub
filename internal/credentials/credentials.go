@@ -174,7 +174,11 @@ func (m *Manager) RequiredKeyIDs(settings model.ProviderSettings) []string {
 }
 func providerValues(s model.ProviderSettings) []string {
 	values := []string{s.OpenSubtitles.BaseURL,s.ASSRT.BaseURL,s.SubHD.BaseURL,s.OpenSubtitles.Username,s.OpenSubtitles.APIKey,s.OpenSubtitles.Password,s.ASSRT.Token,s.SubHD.Cookie}
-	for _, p := range s.Custom { values=append(values,p.Cookie,p.Token,p.APIKey,p.Username,p.Password) }
+	values=append(values,s.SubHD.MirrorURLs...)
+	for _,p:=range s.Custom{
+		values=append(values,p.BaseURL,p.Cookie,p.Token,p.APIKey,p.Username,p.Password)
+		values=append(values,p.MirrorURLs...)
+	}
 	return values
 }
 
