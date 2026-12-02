@@ -50,20 +50,6 @@ func TestProviderCredentialConcurrentRevisionConflict(t *testing.T){
  if got:=application.Configuration().Providers.ASSRT.Token;got!="current-secret-canary"{t.Fatalf("stale update overwrote credential: %q",got)}
 }
 
-package app
-
-import (
-	"encoding/json"
-	"errors"
-	"io"
-	"log/slog"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
-	"github.com/wstxwd007/subtitlehub/internal/credentials"
-)
 
 func TestProviderCredentialsAreEncryptedAtRestAndBackupDeclaresKeyVersions(t *testing.T) {
 	root := t.TempDir()
