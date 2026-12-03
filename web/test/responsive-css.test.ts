@@ -20,7 +20,7 @@ test('desktop sidebar supports persistent collapse and a compact narrow viewport
   assert.match(app, /writeSidebarPreference\(browserStorage\(\), sidebarCollapsed\)/);
   assert.doesNotMatch(app, /window\.localStorage|localStorage\.(?:getItem|setItem)/);
   assert.match(css, /\.app-shell\.sidebar-collapsed\s*\{[^}]*--sidebar-width:\s*72px/s);
-  assert.match(css, /@media \(min-width:\s*761px\) and \(max-width:\s*1100px\)\s*\{[^}]*\.app-shell\s*\{[^}]*--sidebar-width:\s*72px/s);
+  assert.match(css, /@media \(min-width:\s*761px\) and \(max-width:\s*1280px\)\s*\{[^}]*\.app-shell\s*\{[^}]*--sidebar-width:\s*72px/s);
   assert.match(css, /\.sidebar\.collapsed nav button:(?:hover|focus-visible)::after/);
 });
 

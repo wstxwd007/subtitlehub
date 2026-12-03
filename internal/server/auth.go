@@ -3,6 +3,7 @@ package server
 import (
  "crypto/subtle"
  "errors"
+ "mime"
  "net"
  "net/http"
  "strings"
@@ -78,12 +79,28 @@ func (s *Server) authChangePassword(w http.ResponseWriter,r *http.Request) {
  if s.auth==nil {writeAPIError(w,http.StatusServiceUnavailable,errors.New("administrator authentication unavailable"));return}
  cookie,err:=r.Cookie(adminSessionCookie)
  if err!=nil {writeAPIError(w,http.StatusUnauthorized,errors.New("authentication required"));return}
- var request struct { Password string `json:"password"` }
+ mediaType,_,err:=mime.ParseMediaType(r.Header.Get("Content-Type"))
+ if err!=nil||mediaType!="application/json"{writeAPIError(w,http.StatusUnsupportedMediaType,errors.New("application/json required"));return}
+ r.Body=http.MaxBytesReader(w,r.Body,24<<10)
+ var request struct {
+  CurrentPassword string `json:"current_password"`
+  Password string `json:"password"`
+  ConfirmPassword string `json:"confirm_password"`
+ }
  if err:=decodeJSON(r,&request);err!=nil {writeAPIError(w,http.StatusBadRequest,errors.New("invalid password request"));return}
- if err:=s.auth.ChangePassword(cookie.Value,request.Password);err!=nil {
-  if errors.Is(err,auth.ErrInvalidSession){writeAPIError(w,http.StatusUnauthorized,errors.New("authentication required"))}else{writeAPIError(w,http.StatusBadRequest,errors.New("password update rejected"))}
+ if request.CurrentPassword==""||len(request.CurrentPassword)>1024||request.Password!=request.ConfirmPassword{
+  writeAPIError(w,http.StatusBadRequest,errors.New("请输入当前密码并确认新密码"));return
+ }
+ if err:=s.auth.ChangePassword(cookie.Value,request.CurrentPassword,request.Password);err!=nil {
+  switch {
+  case errors.Is(err,auth.ErrInvalidSession):writeAPIError(w,http.StatusUnauthorized,errors.New("authentication required"))
+  case errors.Is(err,auth.ErrInvalidCredentials):writeAPIError(w,http.StatusUnprocessableEntity,errors.New("当前密码错误"))
+  case errors.Is(err,auth.ErrRateLimited):writeAPIError(w,http.StatusTooManyRequests,errors.New("密码修改尝试过多，请稍后重试"))
+  case errors.Is(err,auth.ErrWeakPassword):writeAPIError(w,http.StatusBadRequest,errors.New("密码至少 12 个字符，最多 1024 字节"))
+  default:writeAPIError(w,http.StatusInternalServerError,errors.New("密码保存失败"))
+  }
   return
  }
- http.SetCookie(w,&http.Cookie{Name:adminSessionCookie,Value:"",Path:"/",HttpOnly:true,Secure:r.TLS!=nil,SameSite:http.SameSiteStrictMode,MaxAge:-1,Expires:time.Unix(1,0)})
+ http.SetCookie(w,&http.Cookie{Name:adminSessionCookie,Value:"",Path:"/",HttpOnly:true,Secure:s.isHTTPS(r),SameSite:http.SameSiteStrictMode,MaxAge:-1,Expires:time.Unix(1,0)})
  writeAPI(w,http.StatusOK,map[string]any{"authenticated":false})
 }
