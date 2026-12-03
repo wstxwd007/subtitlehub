@@ -47,6 +47,7 @@ type Manager struct {
  credential *passwordRecord
  sessions map[string]session
  attempts map[string]loginAttempt
+ passwordChangeAttempts loginAttempt
  hashSlots chan struct{}
  setup *setupChallenge
  setupIssued bool
@@ -118,22 +119,39 @@ func(m *Manager)CSRF(token string)(string,bool){
  return current.CSRFToken,true
 }
 func(m *Manager)Logout(token string){if len(token)!=64{return};m.mu.Lock();defer m.mu.Unlock();delete(m.sessions,tokenDigest(token))}
-func(m *Manager)ChangePassword(token,password string)error{
+// ChangePassword requires recent proof of the current password, in addition to
+// a valid session. Its independent account-wide limit cannot be bypassed by
+// rotating sessions or client addresses. Both hashes share the login hash budget.
+func(m *Manager)ChangePassword(token,currentPassword,password string)error{
  if len(token)!=64{return ErrInvalidSession}
- m.mu.Lock();m.cleanupLocked(m.now());_,ok:=m.sessions[tokenDigest(token)];m.mu.Unlock()
- if !ok{return ErrInvalidSession};if err:=validatePassword(password);err!=nil{return err}
+ if currentPassword==""||len(currentPassword)>1024{return ErrInvalidCredentials}
+ if err:=validatePassword(password);err!=nil{return ErrWeakPassword}
+ key:=tokenDigest(token)
+ m.mu.Lock()
+ now:=m.now();m.cleanupLocked(now)
+ if _,ok:=m.sessions[key];!ok||m.credential==nil{m.mu.Unlock();return ErrInvalidSession}
+ if m.passwordChangeAttempts.Count==0||now.Sub(m.passwordChangeAttempts.StartedAt)>=loginWindow{
+  m.passwordChangeAttempts=loginAttempt{StartedAt:now}
+ }
+ if m.passwordChangeAttempts.Count>=loginLimit{m.mu.Unlock();return ErrRateLimited}
+ select{case m.hashSlots<-struct{}{}:default:m.mu.Unlock();return ErrRateLimited}
+ m.passwordChangeAttempts.Count++
+ previous:=*m.credential
+ m.mu.Unlock()
+ defer func(){<-m.hashSlots}()
+ if !verifyPassword(previous,currentPassword){return ErrInvalidCredentials}
  record,err:=m.makePasswordRecord(password);if err!=nil{return err}
- m.mu.Lock();defer m.mu.Unlock();current,ok:=m.sessions[tokenDigest(token)]
- if !ok||!m.now().Before(current.ExpiresAt){return ErrInvalidSession}
+ m.mu.Lock();defer m.mu.Unlock();current,ok:=m.sessions[key]
+ if !ok||!m.now().Before(current.ExpiresAt)||m.credential==nil||m.credential.Hash!=previous.Hash||m.credential.Salt!=previous.Salt{return ErrInvalidSession}
  if err:=m.persist(record);err!=nil{return err}
- m.credential=&record;m.setup=nil;m.sessions=make(map[string]session);m.attempts=make(map[string]loginAttempt);return nil
+ m.credential=&record;m.setup=nil;m.sessions=make(map[string]session);m.attempts=make(map[string]loginAttempt);m.passwordChangeAttempts=loginAttempt{};return nil
 }
 // ResetPassword is exposed only through the local administrator recovery CLI.
 func(m *Manager)ResetPassword(password string)error{
  if err:=validatePassword(password);err!=nil{return err}
  record,err:=m.makePasswordRecord(password);if err!=nil{return err}
  m.mu.Lock();defer m.mu.Unlock();if err:=m.persist(record);err!=nil{return err}
- m.credential=&record;m.setup=nil;m.sessions=make(map[string]session);m.attempts=make(map[string]loginAttempt);return nil
+ m.credential=&record;m.setup=nil;m.sessions=make(map[string]session);m.attempts=make(map[string]loginAttempt);m.passwordChangeAttempts=loginAttempt{};return nil
 }
 func(m *Manager)cleanupLocked(now time.Time){
  for k,v:=range m.sessions{if !now.Before(v.ExpiresAt){delete(m.sessions,k)}}

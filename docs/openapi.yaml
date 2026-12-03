@@ -61,6 +61,39 @@ paths:
         "415": { description: JSON content type required }
         "500": { description: Initialization persistence failure }
         "503": { description: Authentication unavailable }
+  /api/auth/password:
+    post:
+      tags: [Service]
+      operationId: changeAdministratorPassword
+      summary: Change the administrator password and revoke sessions
+      description: Requires administrator session cookie, same-origin Origin and CSRF token. Current password verification and new password confirmation are mandatory. Five admitted verification attempts per account per 15-minute window.
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, password, confirm_password]
+              properties:
+                current_password: { type: string, minLength: 1, writeOnly: true }
+                password: { type: string, minLength: 12, writeOnly: true }
+                confirm_password: { type: string, minLength: 12, writeOnly: true }
+      responses:
+        "200": { description: Password changed; all sessions revoked }
+        "400": { description: Invalid request or password confirmation }
+        "401": { description: Authentication required }
+        "403": { description: Origin or CSRF validation failed }
+        "415": { description: JSON content type required }
+        "422": { description: Incorrect current password }
+        "429": { description: Password change temporarily limited }
+        "500": { description: Persistence failure }
+        "503": { description: Authentication unavailable }
   /api/admin/overview:
     get:
       tags: [Administration]

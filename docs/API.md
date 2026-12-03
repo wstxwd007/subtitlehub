@@ -42,6 +42,10 @@ Provider 检测失败时，`search_message`、`download_message` 等能力字段
 
 `GET /api/auth/status` 返回 `initialized`、`setup_available`、`authenticated` 与当前有效会话的 `csrf_token`，不返回激活码或摘要。`POST /api/auth/setup` 仅接受同源 `Origin` 和 JSON（最大 8192 字节），字段为 `code`、`password`、`confirm_password`，成功返回 `data.initialized=true`，不创建会话；随后使用普通登录接口。无效码返回 401，过期、尝试上限、已有账户或未启用返回 409，密码或 JSON 无效返回 400，错误 Content-Type 返回 415，跨来源返回 403，持久化失败返回 500。激活码只能从本地容器启动日志获取，不能通过 HTTP 刷新。详见 [ADMIN_AUTH.md](ADMIN_AUTH.md)。
 
+## v0.2.26 管理员修改密码
+
+`POST /api/auth/password` 要求有效会话、同源 Origin 和 CSRF Token，以及 JSON 字段 `current_password`、`password`（新密码）、`confirm_password`（确认新密码）。旧版仅传 `password` 的请求被拒绝。密码至少 12 个字符、最多 1024 UTF-8 字节；请求最大 24 KiB。当前密码错误返回 422，输入不完整或不一致返回 400，会话无效返回 401，来源或 CSRF 错误返回 403，限流返回 429，非 JSON 返回 415。账户全局每 15 分钟最多 5 次被接纳的密码验证尝试；成功后撤销全部会话并清除当前 Cookie，返回 `data.authenticated=false`。持久化失败返回 500。CLI 恢复不变。
+
 ## 通用响应
 
 成功：

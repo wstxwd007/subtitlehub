@@ -32,6 +32,10 @@ If the authentication state exists but is unreadable or corrupt, the service ref
 
 The login cookie is HttpOnly and SameSite=Strict. The Secure-cookie decision follows direct TLS or explicitly trusted proxy metadata. CSRF, Origin, Host and trusted-proxy checks are enforced by the HTTP middleware.
 
+## Change an existing password
+
+In Service Settings → Account and Security, enter the current password, new password, and new password confirmation. All fields are masked. The server requires the current password in addition to the session, Origin and CSRF checks. A separate account-wide limit allows five admitted verification attempts per 15-minute window, independent of client IP or session. On success all sessions are revoked and a new login is required. Local CLI recovery remains available if the current password is lost. Existing credential files need no migration.
+
 ## HTTP and reverse-proxy boundary
 
 Direct NAS/LAN HTTP remains supported by default for private IPs, loopback, single-label LAN hostnames, and `.local`/`.lan`/`.home` names. Public DNS names must be explicitly listed:

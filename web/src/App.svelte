@@ -43,6 +43,7 @@
   import SubtitleManager from './SubtitleManager.svelte';
   import RenderBoundary from './RenderBoundary.svelte';
   import AuthGate from './AuthGate.svelte';
+  import PasswordChange from './PasswordChange.svelte';
 
   type Section = 'overview' | 'search' | 'tasks' | 'settings';
   type Theme = 'system' | 'light' | 'dark';
@@ -422,11 +423,11 @@
 		page: number;
 	};
 
-  const navigation: Array<{ id: Section; label: string; icon: string }> = [
-    { id: 'overview', label: '运行概览', icon: '◫' },
-    { id: 'search', label: '字幕搜索', icon: '⌕' },
-    { id: 'tasks', label: '任务记录', icon: '⇄' },
-    { id: 'settings', label: '服务设置', icon: '⚙' }
+  const navigation: Array<{ id: Section; label: string }> = [
+    { id: 'overview', label: '运行概览' },
+    { id: 'search', label: '字幕搜索' },
+    { id: 'tasks', label: '任务记录' },
+    { id: 'settings', label: '服务设置' }
   ];
 	const frontendVersion = import.meta.env.VITE_APP_VERSION || '0.2.24';
 	const frontendBundle = (() => {
@@ -443,7 +444,7 @@
   const browserStorage = () => safeLocalStorage(typeof window !== 'undefined' ? window : null);
   let sidebarCollapsed = readSidebarPreference(browserStorage());
   let compactSidebarViewport = typeof window !== 'undefined'
-	? window.matchMedia('(min-width: 761px) and (max-width: 1100px)').matches
+	? window.matchMedia('(min-width: 761px) and (max-width: 1280px)').matches
 	: false;
   let sidebarMediaQuery: MediaQueryList | undefined;
   let overview: Overview | null = null;
@@ -457,6 +458,8 @@
   let authenticated = false;
   let authError = '';
   let csrfToken = '';
+  let passwordChangeOpen = false;
+  $: if (section !== 'settings' || !authenticated) passwordChangeOpen = false;
   let overviewLoading = true;
   let overviewError = '';
   let configLoading = false;
@@ -551,6 +554,7 @@
 	let overviewPollingStopped = false;
 
   $: pageTitle = navigation.find((item) => item.id === section)?.label ?? 'SubtitleHub';
+  $: shortVersion = `v${(overview?.version || frontendVersion).replace(/\.[0-9a-f]{40}$/i, '')}`;
 	$: effectiveSidebarCollapsed = sidebarCollapsed || compactSidebarViewport;
 	$: versionMismatch = Boolean(overview && (
 		overview.version !== frontendVersion ||
@@ -607,7 +611,7 @@
   onMount(() => {
     theme = (readStorageValue(browserStorage(), 'subtitlehub-theme') as Theme) || 'system';
     applyTheme();
-	sidebarMediaQuery = window.matchMedia('(min-width: 761px) and (max-width: 1100px)');
+	sidebarMediaQuery = window.matchMedia('(min-width: 761px) and (max-width: 1280px)');
 	const updateCompactSidebar = () => compactSidebarViewport = Boolean(sidebarMediaQuery?.matches);
 	updateCompactSidebar();
 	sidebarMediaQuery.addEventListener('change', updateCompactSidebar);
@@ -665,29 +669,18 @@
     }
   }
 
-  async function changeAdminPassword() {
-    const next = window.prompt('请输入新的管理员密码（至少 12 个字符）');
-    if (next === null) return;
-    if (Array.from(next).length < 12) {
-      window.alert('密码至少需要 12 个字符');
-      return;
-    }
-    try {
-      const response = await fetch('/api/auth/password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-        credentials: 'same-origin',
-        body: JSON.stringify({ password: next })
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok || payload.ok === false) throw new Error(payload.error || '密码修改失败');
-      overviewPollingStopped = true;
-      authenticated = false;
-      csrfToken = '';
-      overview = null;
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : '密码修改失败');
-    }
+  function changeAdminPassword() {
+    passwordChangeOpen = true;
+  }
+
+  function passwordChanged() {
+    passwordChangeOpen = false;
+    overviewPollingStopped = true;
+    if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+    authenticated = false;
+    csrfToken = '';
+    overview = null;
+    overviewError = '';
   }
 
 	function scheduleOverviewPoll(delay = scanning ? 2000 : 15000) {
@@ -1979,6 +1972,31 @@
   </article>
 {/snippet}
 
+{#snippet navIcon(id: Section)}
+  <svg class="navigation-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    {#if id === 'overview'}<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+    {:else if id === 'search'}<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>
+    {:else if id === 'tasks'}<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2M9 10h6M9 15h6"/>
+    {:else}<circle cx="12" cy="12" r="3"/><path d="m9 3-.6 3-2 .9-2.6-1.6-2 3.4L4 11v2l-2.2 2.3 2 3.4 2.6-1.6 2 .9.6 3h4l.6-3 2-.9 2.6 1.6 2-3.4L18 13v-2l2.2-2.3-2-3.4-2.6 1.6-2-.9-.6-3z" transform="translate(1 0)"/>{/if}
+  </svg>
+{/snippet}
+
+{#snippet scanButton(prominent: boolean)}
+  <button class="button {prominent ? 'primary' : 'secondary'} scan-action" type="button" aria-label={scanning ? '扫描中' : '立即扫描'} title={scanning ? '扫描中' : '执行自动范围的字幕扫描（不是刷新媒体索引）'} disabled={scanning} on:click={startScan}>
+          <svg class="scan-action-icon" class:spin={scanning} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5"/><path d="M20 12a8 8 0 1 0-2.3 5.7"/></svg>
+          <span>{scanning ? '扫描中' : '立即扫描'}</span>
+        </button>
+{/snippet}
+
+{#snippet metricIcon(tone: string)}
+  <svg class="metric-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    {#if tone === 'blue'}<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 3v18M16 3v18M4 9h4M4 15h4M16 9h4M16 15h4"/>
+    {:else if tone === 'violet'}<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
+    {:else if tone === 'green'}<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+    {:else}<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>{/if}
+  </svg>
+{/snippet}
+
 <div class="app-shell" class:sidebar-collapsed={effectiveSidebarCollapsed}>
   <aside id="app-sidebar" class="sidebar" class:collapsed={effectiveSidebarCollapsed}>
     <div class="brand">
@@ -2010,7 +2028,7 @@
 			data-label={item.label}
 			on:click={() => setSection(item.id)}
 		>
-          <span class="nav-icon">{item.icon}</span>
+          <span class="nav-icon">{@render navIcon(item.id)}</span>
 		  <span class="nav-label">{item.label}</span>
         </button>
       {/each}
@@ -2021,28 +2039,24 @@
         <span class:online={overview} class="status-dot"></span>
 		<span class="sidebar-status-label">{overview ? '服务运行中' : '正在连接'}</span>
       </div>
-		<div class="version sidebar-version">{versionLabel} · 北京时间</div>
+		<div class="version sidebar-version" title={versionLabel}>{shortVersion} · 北京时间</div>
     </div>
   </aside>
 
   <main>
     <header class="topbar">
-      <div class="topbar-title">
-        <p class="eyebrow">SUBTITLE OPERATIONS</p>
-		<div class="topbar-heading">
-		  <h1>{pageTitle}</h1>
-		  <span class:warning={versionMismatch} class="topbar-version">{versionLabel}</span>
-		</div>
+      <div class="topbar-title" aria-label="SubtitleHub 版本信息">
+        <div class="topbar-brand-mark" aria-hidden="true">S</div>
+        <div class="topbar-brand-name">SubtitleHub</div>
+        <span class:warning={versionMismatch} class="topbar-version" title={versionLabel}>{shortVersion}</span>
       </div>
       <div class="top-actions">
-        <button class="icon-button" aria-label={'切换主题，当前：' + themeLabel()} title={'主题：' + themeLabel()} on:click={toggleTheme}>
-          {theme === 'dark' ? '☾' : theme === 'light' ? '☀' : '◐'}
-        </button>
-        <button class="button secondary" on:click={changeAdminPassword}>修改密码</button>
-        <button class="button secondary" on:click={logoutAdmin}>退出登录</button>
-        <button class="button secondary" aria-label={scanning ? '扫描中' : '立即扫描'} disabled={scanning} on:click={startScan}>
-          <span class:spin={scanning}>↻</span>
-          {scanning ? '扫描中' : '立即扫描'}
+        <button class="icon-button" type="button" aria-label={'切换主题，当前：' + themeLabel()} title={'主题：' + themeLabel()} on:click={toggleTheme}>
+          <svg class="navigation-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            {#if theme === 'dark'}<path d="M20.5 14.5A8.7 8.7 0 0 1 9.5 3.5a9 9 0 1 0 11 11z"/>
+            {:else if theme === 'light'}<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>
+            {:else}<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>{/if}
+          </svg>
         </button>
       </div>
     </header>
@@ -2062,6 +2076,9 @@
 
     <div class="content">
       {#if section === 'overview'}
+        <section class="page-intro workspace-intro">
+          <div><h1>{pageTitle}</h1><p>查看服务状态、字幕扫描、下载与字幕源运行情况。</p></div>
+        </section>
         {#if overviewLoading && !overview}
           <div class="loading-grid" aria-label="正在加载运行概览">
             <div></div><div></div><div></div><div></div>
@@ -2085,12 +2102,14 @@
 			<span><small>运行时长</small><strong>{uptime(overview.uptime_seconds)}</strong></span>
 			<span><small>{overview.scanning ? '本次扫描开始' : '上次扫描'}</small><strong>{formatTime(overview.counters.last_scan_at)}</strong></span>
           </div>
+          <div class="hero-actions">{@render scanButton(false)}</div>
         </section>
 
         <section class="metric-grid">
           {#each metrics as metric}
             <button class="metric-card {metric.tone}" on:click={() => openMetric(metric.action)}>
-              <span>{metric.label}</span>
+              <span class="metric-symbol">{@render metricIcon(metric.tone)}</span>
+              <span class="metric-label">{metric.label}</span>
               <strong>{metric.value}</strong>
               <small>{metric.hint} <b>→</b></small>
             </button>
@@ -2163,7 +2182,7 @@
               {/each}
             </div>
           {:else}
-            <div class="empty-state"><b>暂无任务</b><span>点击“立即扫描”后，字幕扫描与处理记录会显示在这里；刷新媒体目录只更新索引。</span></div>
+            <div class="empty-state"><b>暂无任务</b><span>在运行概览点击“立即扫描”后，字幕扫描与处理记录会显示在这里；刷新媒体目录只更新索引。</span></div>
           {/if}
         </section>
         {:else}
@@ -2176,23 +2195,27 @@
         {/if}
       {:else if section === 'search'}
         {#if searchMode === 'library'}
-          <section class="page-intro media-page-intro">
-			<div>
-			  <span class="section-tag">MEDIA SUBTITLE LIBRARY</span>
-			  <h2>媒体字幕库</h2>
-			  <p>默认逐层浏览配置目录；电影单片显示，电视剧和动漫按整部剧折叠汇总。</p>
-			</div>
-			<div class="page-actions">
+          <section class="page-intro workspace-intro">
+            <div><h1>{pageTitle}</h1><p>媒体字幕库 · 浏览媒体文件、搜索字幕与管理已有字幕。</p></div>
+          </section>
+          <section class="panel media-command-panel" aria-label="媒体字幕库操作">
+            <div class="panel-heading media-command-heading"><div><h3>媒体字幕库</h3><small>电影单片显示，电视剧与动漫按整部剧折叠汇总。</small></div></div>
+			<div class="page-actions media-command-actions">
+              <div class="command-group" role="group" aria-label="视图与字幕管理">
 			  <div class="media-view-switch" aria-label="媒体显示方式">
 				<button class:active={mediaView === 'folders'} on:click={() => setMediaView('folders')}>按文件夹</button>
 				<button class:active={mediaView === 'all'} on:click={() => setMediaView('all')}>全部媒体</button>
 			  </div>
 			  <button class="button secondary" on:click={() => openManualSearch()}>手动搜索</button>
 			  <button class="button secondary" disabled={!mediaPageModel.scopeItems.some(item => !discActionsBlocked(item))} on:click={() => openSubtitleManager(mediaPageModel.scopeItems, `管理“${mediaPageModel.scopeLabel}”的字幕`)}>批量字幕管理</button>
-			  <button class="button secondary" disabled={mediaRefreshStarting || mediaLibrary?.refreshing} on:click={() => startMediaRefresh(false)}>
+			  </div>
+              <div class="command-group index-command-group" role="group" aria-label="媒体索引与字幕扫描">
+              <button class="button secondary" disabled={mediaRefreshStarting || mediaLibrary?.refreshing} on:click={() => startMediaRefresh(false)}>
 				{mediaLibrary?.refreshing ? '后台刷新中…' : mediaRefreshStarting ? '启动中…' : '刷新变更'}
 			  </button>
 			  <button class="text-button" disabled={mediaRefreshStarting || mediaLibrary?.refreshing} on:click={() => startMediaRefresh(true)}>完整重建</button>
+              {@render scanButton(true)}
+              </div>
             </div>
           </section>
 
@@ -2480,10 +2503,9 @@
             {/if}
           </section>
         {:else}
-          <section class="page-intro">
+          <section class="page-intro workspace-intro">
             <div>
-              <span class="section-tag">UNIFIED SEARCH</span>
-              <h2>{manualTarget ? '为指定视频选择字幕' : '手动字幕搜索'}</h2>
+              <h1>{manualTarget ? '为指定视频选择字幕' : '手动字幕搜索'}</h1>
               <p>{manualTarget ? '搜索结果可直接保存到视频旁边。' : '用于临时搜索或排查字幕源，结果按匹配度自动排序。'}</p>
             </div>
             <button class="button secondary" on:click={openMediaLibrary}>返回媒体库</button>
@@ -2573,10 +2595,9 @@
           {/if}
         {/if}
       {:else if section === 'tasks'}
-        <section class="page-intro">
+        <section class="page-intro workspace-intro">
           <div>
-            <span class="section-tag">TASK CENTER</span>
-            <h2>扫描与下载记录</h2>
+            <h1>{pageTitle}</h1>
             <p>所有时间均按北京时间显示；失败记录保留具体错误，方便定位字幕源或目录权限问题。</p>
           </div>
           <button class="button secondary" disabled={tasksLoading || downloadsLoading} on:click={refreshRecords}>
@@ -2666,7 +2687,7 @@
 		  {:else if scopedTasks.length}
 			<div class="empty-state"><b>当前筛选没有任务记录</b><span>切换状态筛选可查看其他记录。</span></div>
 		  {:else}
-			<div class="empty-state"><b>暂无任务记录</b><span>尚未执行字幕扫描。刷新媒体目录只更新索引；点击“立即扫描”后会生成任务记录。</span></div>
+			<div class="empty-state"><b>暂无任务记录</b><span>尚未执行字幕扫描。刷新媒体目录只更新索引；在运行概览点击“立即扫描”后会生成任务记录。</span></div>
           {/if}
         </section>
 		<section class="panel" id="download-records" class:record-focus={recordFocus === 'downloads'}>
@@ -2718,6 +2739,28 @@
           {/if}
         </section>
       {:else if section === 'settings'}
+        <section class="page-intro workspace-intro">
+          <div><h1>{pageTitle}</h1><p>管理字幕源、服务配置与管理员账户。</p></div>
+          {#if config}
+            <div class="settings-actions">
+              <button class="button secondary" disabled={testingProviders} on:click={testProviders}>{testingProviders ? '检测中…' : '检测连接'}</button>
+              <button class="button primary" disabled={saving} on:click={saveConfig}>{saving ? '保存中…' : '保存配置'}</button>
+            </div>
+          {/if}
+        </section>
+        <section class="panel settings-panel account-security-panel" aria-labelledby="account-security-title">
+          <div class="settings-title">
+            <div class="settings-icon violet" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+            <div><h3 id="account-security-title">账户与安全</h3><p>管理管理员密码与当前登录会话。</p></div>
+            <div class="account-security-actions">
+              <button class="button secondary" type="button" disabled={passwordChangeOpen} on:click={changeAdminPassword}>修改密码</button>
+              <button class="button secondary account-logout" type="button" on:click={logoutAdmin}>退出登录</button>
+            </div>
+          </div>
+          {#if passwordChangeOpen}
+            <PasswordChange {csrfToken} onSuccess={passwordChanged} onCancel={() => passwordChangeOpen = false} />
+          {/if}
+        </section>
         {#if configLoading && !config}
           <div class="settings-skeleton" aria-label="正在加载服务设置">
             <div class="settings-skeleton-title"></div>
@@ -2732,17 +2775,7 @@
               <button on:click={() => loadConfig(true)}>重试</button>
             </div>
           {/if}
-        <section class="page-intro">
-          <div>
-            <span class="section-tag">CONFIGURATION</span>
-            <h2>服务与字幕源设置</h2>
-            <p>修改后无需重启容器。上游凭据仅保存在你的 <code>/data/subtitlehub.db</code> 中。</p>
-          </div>
-          <div class="settings-actions">
-            <button class="button secondary" disabled={testingProviders} on:click={testProviders}>{testingProviders ? '检测中…' : '检测连接'}</button>
-            <button class="button primary" disabled={saving} on:click={saveConfig}>{saving ? '保存中…' : '保存配置'}</button>
-          </div>
-        </section>
+        <div class="settings-section-intro"><h2>服务与字幕源设置</h2><p>修改后无需重启容器；字幕源凭据加密存储在本地数据目录。</p></div>
 
 		<section class="panel settings-panel provider-order-panel">
 		  <div class="settings-title">
@@ -2915,7 +2948,7 @@
             <label class="wide"><span>代理 URL 凭据（可选）</span><input type="password" autocomplete="new-password" value={credentialDraftValue('@proxy', 'url')} on:input={(event) => setCredentialDraft('@proxy', 'url', (event.currentTarget as HTMLInputElement).value)} placeholder={credentialIsConfigured('@proxy', 'url') ? '已配置；输入完整新 URL' : '可选：带凭据的完整 URL'} /><button class="text-button" type="button" disabled={saving || Boolean(credentialSaving)} on:click={() => saveProviderCredential('@proxy', 'url')}>保存 URL 凭据</button><button class="text-button danger" type="button" disabled={!credentialIsConfigured('@proxy', 'url') || saving || Boolean(credentialSaving)} on:click={() => clearProviderCredential('@proxy', 'url')}>清除 URL 凭据</button><small>先保存不含凭据的地址；凭据仅用于该已保存地址。</small></label>
             <label><span>最多搜索结果</span><input type="number" min="1" max="100" bind:value={config.settings.max_search_results} /></label>
           </div>
-		  <div class="credential-note">定时任务按失败次数采用 6 / 12 / 24 小时退避，不会每小时重复请求同一部无结果影片；顶部“立即扫描”会忽略等待时间，手动重新检查当前自动范围。</div>
+		  <div class="credential-note">定时任务按失败次数采用 6 / 12 / 24 小时退避，不会每小时重复请求同一部无结果影片；运行概览或媒体字幕库中的“立即扫描”会忽略等待时间，手动重新检查当前自动范围。</div>
           <div class="toggle-row">
             <label><input type="checkbox" bind:checked={config.settings.auto_download} /><span>定时扫描时自动下载</span></label>
             <label><input type="checkbox" bind:checked={config.settings.overwrite} /><span>覆盖已有同名字幕</span></label>
@@ -2941,7 +2974,7 @@
   <nav class="mobile-nav" aria-label="移动端导航">
     {#each navigation as item}
       <button class:active={section === item.id} aria-current={section === item.id ? 'page' : undefined} on:click={() => setSection(item.id)}>
-        <span>{item.icon}</span><small>{item.label}</small>
+        <span>{@render navIcon(item.id)}</span><small>{item.label}</small>
       </button>
     {/each}
   </nav>
