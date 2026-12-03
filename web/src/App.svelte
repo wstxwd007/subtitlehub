@@ -2038,11 +2038,9 @@
         <button class="icon-button" aria-label={'切换主题，当前：' + themeLabel()} title={'主题：' + themeLabel()} on:click={toggleTheme}>
           {theme === 'dark' ? '☾' : theme === 'light' ? '☀' : '◐'}
         </button>
-        <button class="button secondary" on:click={changeAdminPassword}>修改密码</button>
-        <button class="button secondary" on:click={logoutAdmin}>退出登录</button>
-        <button class="button secondary" aria-label={scanning ? '扫描中' : '立即扫描'} disabled={scanning} on:click={startScan}>
-          <span class:spin={scanning}>↻</span>
-          {scanning ? '扫描中' : '立即扫描'}
+        <button class="button secondary scan-action" type="button" aria-label={scanning ? '扫描中' : '立即扫描'} title={scanning ? '扫描中' : '立即扫描'} disabled={scanning} on:click={startScan}>
+          <svg class="scan-action-icon" class:spin={scanning} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5"/><path d="M20 12a8 8 0 1 0-2.3 5.7"/></svg>
+          <span>{scanning ? '扫描中' : '立即扫描'}</span>
         </button>
       </div>
     </header>
@@ -2718,6 +2716,16 @@
           {/if}
         </section>
       {:else if section === 'settings'}
+        <section class="panel settings-panel account-security-panel" aria-labelledby="account-security-title">
+          <div class="settings-title">
+            <div class="settings-icon violet" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+            <div><h3 id="account-security-title">账户与安全</h3><p>管理管理员密码与当前登录会话。</p></div>
+          </div>
+          <div class="account-security-actions">
+            <button class="button secondary" type="button" on:click={changeAdminPassword}>修改密码</button>
+            <button class="button secondary account-logout" type="button" on:click={logoutAdmin}>退出登录</button>
+          </div>
+        </section>
         {#if configLoading && !config}
           <div class="settings-skeleton" aria-label="正在加载服务设置">
             <div class="settings-skeleton-title"></div>

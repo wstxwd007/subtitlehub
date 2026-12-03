@@ -382,10 +382,20 @@ main {
   letter-spacing: -0.4px;
 }
 
+.topbar-title {
+  min-width: 0;
+}
+
 .topbar-heading {
   display: flex;
   align-items: baseline;
   gap: 10px;
+  min-width: 0;
+}
+
+.topbar-heading h1 {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .topbar-version {
@@ -393,6 +403,9 @@ main {
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-version.warning {
@@ -430,6 +443,30 @@ main {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.top-actions {
+  flex: 0 0 auto;
+  margin-left: 12px;
+}
+
+.top-actions .icon-button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  padding: 0;
+  line-height: 1;
+}
+
+.scan-action {
+  white-space: nowrap;
+}
+
+.scan-action-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
 }
 
 .icon-button {
@@ -2628,6 +2665,16 @@ th {
   padding: 25px 28px;
 }
 
+.account-security-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.account-logout {
+  color: var(--red);
+}
+
 .provider-config-panel.collapsed {
   padding-top: 18px;
   padding-bottom: 18px;
@@ -3457,13 +3504,13 @@ th {
   }
 
   .topbar-heading {
-    gap: 7px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
   }
 
   .topbar-version {
-    max-width: 180px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    max-width: 100%;
   }
 
   .version-mismatch {
@@ -3477,15 +3524,25 @@ th {
     padding: 0 12px;
   }
 
-  .top-actions .button {
-    width: 40px;
-    overflow: hidden;
-    padding: 0;
-    font-size: 0;
+  .top-actions {
+    gap: 8px;
   }
 
-  .top-actions .button span {
-    font-size: 19px;
+  .top-actions .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .top-actions .scan-action {
+    min-height: 44px;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 12px;
+  }
+
+  .account-security-actions .button {
+    flex: 1 1 120px;
+    min-height: 44px;
   }
 
   .content {
