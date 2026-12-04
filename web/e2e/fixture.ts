@@ -1,7 +1,9 @@
 import { expect, test as base } from '@playwright/test';
 import type { Page, Request } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
-export const version = process.env.ADAPTIVE_BASELINE === '1' ? '0.2.26' : (process.env.VITE_APP_VERSION || '0.2.24');
+const sourceVersion = readFileSync(new URL('../../cmd/subtitlehub/VERSION', import.meta.url), 'utf8').trim();
+export const version = process.env.ADAPTIVE_BASELINE === '1' ? '0.2.26' : (process.env.VITE_APP_VERSION || sourceVersion);
 export const frozen = '2026-12-04T04:00:00Z';
 const recorded = '2026-12-04T03:25:00Z';
 const movieRoot = '/media/演示电影';
@@ -12,7 +14,12 @@ const disc = movieRoot + '/轨道尽头/BDMV/STREAM/00001.m2ts';
 const saved = movieRoot + '/潮汐档案.zh-CN.srt';
 const failureMessage = '字幕源请求超时，当前来源将在冷却结束后重试。' + '详细诊断：等待上游连接未完成，已保留当前媒体扫描状态。'.repeat(6);
 const poster = movieRoot + '/tidal-poster.png';
-const posterPNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP2gAAAAASUVORK5CYII=';
+const posterAssets = ['tidal', 'orbit', 'letters'].map(name =>
+  readFileSync(new URL('./posters/' + name + '.png', import.meta.url))
+);
+const extraRoots = ['/media/演示动画', '/media/演示纪录片'];
+export const showcaseTitle = '当海平面退去以后我们循着山谷尽头的旧电台寻找从未寄出的最后一封长信';
+export const showcaseCount = 185;
 
 const providers = [
   { id: 'subhd', name: 'SubHD', kind: 'subhd', state: 'unchecked', message: '尚未执行连接检测', search_message: '待检测', auth_message: '不适用', link_message: '不适用', file_message: '待验证' },
@@ -58,6 +65,17 @@ const initialItems = [
   }))
 ];
 const roots = [{ path: movieRoot, available: true, video_count: 3 }, { path: tvRoot, available: true, video_count: 2 }];
+const showcaseItems = Array.from({ length: showcaseCount - initialItems.length }, (_, index) => {
+  const root = [movieRoot, tvRoot, ...extraRoots][index % 4];
+  const title = index === 0 ? showcaseTitle : ['星图之外', '雨季来信', '远山信号', '潮汐年表'][index % 4] + ' 第' + (index + 1) + '卷';
+  const entry = media('showcase-' + index, root + '/' + title + '.mkv', root, title);
+  return {
+    ...entry, year: 2021 + index % 6, resolution: index % 3 ? '1080p' : '2160p',
+    poster_path: index % 5 ? root + '/poster-' + index % 3 + '.png' : (index === 0 ? poster : undefined),
+    has_subtitle: index % 3 === 0, has_chinese_subtitle: index % 4 === 0,
+    has_embedded_chinese_subtitle: index % 11 === 0, manual_only: index % 6 === 0
+  };
+});
 const refresh = { running: false, full: false, phase: 'complete', discovered: 5, processed: 5, added: 0, updated: 0, reused: 5, removed: 0 };
 const config = {
   revision: 7, proxy_credentials_configured: false,
@@ -85,7 +103,7 @@ export const fixtureNewPassword = 'test-only-new-password';
 
 type Controls = {
   authenticated?: boolean; empty?: boolean; configFailure?: boolean; searchDelay?: boolean;
-  manyTasks?: boolean; conflict?: boolean; mismatch?: boolean; scanFailure?: boolean;
+  manyTasks?: boolean; showcase?: boolean; conflict?: boolean; mismatch?: boolean; scanFailure?: boolean;
 };
 
 export const test = base.extend<{ fixture: (controls?: Controls) => Promise<{ calls: string[]; releaseSearch: () => void }> }>({
@@ -111,14 +129,18 @@ export async function install(page: Page, origin: string, controls: Controls, un
   let authenticated = controls.authenticated ?? true;
   let password = fixturePassword;
   let scanning = false;
-  let mediaItems = structuredClone(initialItems);
+  let mediaItems = structuredClone(controls.showcase ? [...initialItems, ...showcaseItems] : initialItems);
+  const libraryRoots = controls.showcase
+    ? [...roots.map(row => row.path), ...extraRoots].map(path => ({ path, available: true, video_count: mediaItems.filter(item => item.root === path).length }))
+    : roots;
   let settings = structuredClone(config);
+  if (controls.showcase) settings.settings.media_roots = libraryRoots.map(root => root.path);
   let assrtConfigured = false;
   let credentialConflict = controls.conflict ?? false;
   let releaseSearch = () => {};
   const searchGate = controls.searchDelay ? new Promise<void>(resolve => releaseSearch = resolve) : Promise.resolve();
-  const list = controls.empty ? [] : controls.manyTasks
-    ? [...tasks, ...Array.from({ length: 495 }, (_, index) => ({ ...tasks[3], id: 'history-' + index }))]
+  const list = controls.empty ? [] : controls.manyTasks || controls.showcase
+    ? [...tasks, ...Array.from({ length: 495 }, (_, index) => ({ ...tasks[2 + index % 3], id: 'history-' + index, target: controls.showcase ? showcaseItems[index % showcaseItems.length].path : tasks[3].target }))]
     : tasks;
   const checking = () => ({ revision: settings.revision, providers: [
     { id: 'assrt', type: 'assrt', configured: { token: assrtConfigured } },
@@ -126,7 +148,7 @@ export async function install(page: Page, origin: string, controls: Controls, un
   ] });
   const auth = () => ({ initialized: true, setup_available: false, authenticated, csrf_token: authenticated ? sessionToken : '' });
   const library = () => ({
-    roots: controls.empty ? [] : roots, items: controls.empty ? [] : mediaItems, total_videos: controls.empty ? 0 : mediaItems.length,
+    roots: controls.empty ? [] : libraryRoots, items: controls.empty ? [] : mediaItems, total_videos: controls.empty ? 0 : mediaItems.length,
     embedded_detection_enabled: true, index_ready: true, index_stale: false, refreshing: false,
     refresh, scanned_at: recorded, truncated: false
   });
@@ -234,8 +256,13 @@ export async function install(page: Page, origin: string, controls: Controls, un
       const path = url.searchParams.get('path');
       if (path === movieRoot || path === tvRoot) return ok({ current: path, parent: '/media', roots: [], entries: [] });
     }
-    if (request.method() === 'GET' && url.pathname === '/api/admin/media/image' && url.searchParams.size === 1 && url.searchParams.get('path') === poster) {
-      return route.fulfill({ contentType: 'image/png', body: Buffer.from(posterPNG, 'base64') });
+    if (request.method() === 'GET' && url.pathname === '/api/admin/media/image' && url.searchParams.size === 1) {
+      const requested = url.searchParams.get('path');
+      if (requested === poster) return route.fulfill({ contentType: 'image/png', body: posterAssets[0] });
+      if (controls.showcase && showcaseItems.some(item => item.poster_path === requested)) {
+        const index = Number(requested!.match(/poster-([0-2])\.png$/)?.[1]);
+        return route.fulfill({ contentType: 'image/png', body: posterAssets[index] });
+      }
     }
     return reject('unregistered');
   });

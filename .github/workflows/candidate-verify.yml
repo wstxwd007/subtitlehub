@@ -2,9 +2,14 @@ name: Candidate Verification
 
 on:
   push:
-    branches: [feature/v0.2.25-security-stability]
+    branches: [feat/v0.2.27-candidate-r1]
     paths: [.github/candidate-verify.trigger]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of the commit to verify on the Candidate R1 branch
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -15,11 +20,25 @@ concurrency:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/feature/v0.2.25-security-stability'
+    if: github.ref == 'refs/heads/feat/v0.2.27-candidate-r1'
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      source_sha: ${{ steps.source.outputs.source_sha }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify the exact Candidate commit
+        id: source
+        env:
+          EXPECTED_SHA: ${{ inputs.commit || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(bash scripts/release-version.sh candidate "$EXPECTED_SHA")
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$EXPECTED_SHA" = "$(git rev-parse HEAD)"
+          printf 'version=%s\nsource_sha=%s\n' "$version" "$EXPECTED_SHA" >> "$GITHUB_OUTPUT"
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -28,12 +47,21 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Verify frontend and npm dependencies
         working-directory: web
+        env:
+          VITE_APP_VERSION: ${{ steps.source.outputs.version }}
         run: |
           npm ci
           npm audit --audit-level=high
           npm run check
           npm test
           npm run build
+      - name: Verify Candidate browser behavior
+        working-directory: web
+        env:
+          VITE_APP_VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          npx playwright install --with-deps chromium webkit firefox
+          npm run test:e2e -- adaptive.spec.ts
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -52,12 +80,22 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
   build-and-scan:
-    if: github.ref == 'refs/heads/feature/v0.2.25-security-stability'
+    if: github.ref == 'refs/heads/feat/v0.2.27-candidate-r1'
     needs: verify
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.source_sha }}
+      - name: Verify build input
+        env:
+          EXPECTED_SHA: ${{ needs.verify.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$EXPECTED_SHA" = "$(git rev-parse HEAD)"
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - name: Set up Docker Buildx
@@ -70,13 +108,13 @@ jobs:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64
-          tags: wstxwd007/subtitlehub:0.2.25-candidate.${{ github.sha }}
+          tags: wstxwd007/subtitlehub:${{ needs.verify.outputs.version }}
           push: false
           build-args: |
-            APP_VERSION=0.2.25-candidate.${{ github.sha }}
+            APP_VERSION=${{ needs.verify.outputs.version }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=0.2.25-candidate.${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
           outputs: type=docker,dest=/tmp/subtitlehub-amd64.tar
           cache-from: type=gha
           cache-to: type=gha,mode=min
@@ -88,13 +126,13 @@ jobs:
           context: .
           file: ./Dockerfile
           platforms: linux/arm64
-          tags: wstxwd007/subtitlehub:0.2.25-candidate.${{ github.sha }}
+          tags: wstxwd007/subtitlehub:${{ needs.verify.outputs.version }}
           push: false
           build-args: |
-            APP_VERSION=0.2.25-candidate.${{ github.sha }}
+            APP_VERSION=${{ needs.verify.outputs.version }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=0.2.25-candidate.${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
           outputs: type=docker,dest=/tmp/subtitlehub-arm64.tar
           cache-from: type=gha
           cache-to: type=gha,mode=min
@@ -117,14 +155,17 @@ jobs:
           exit-code: '1'
           ignore-unfixed: false
       - name: Boot isolated candidate archives (AMD64 and ARM64)
+        env:
+          APP_VERSION: ${{ needs.verify.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          image="wstxwd007/subtitlehub:0.2.25-candidate.${GITHUB_SHA}"
+          image="wstxwd007/subtitlehub:$APP_VERSION"
           for arch in amd64 arm64; do
             docker load -i "/tmp/subtitlehub-${arch}.tar"
             test "$(docker image inspect "$image" --format '{{.Architecture}}')" = "$arch"
             test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+            test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$APP_VERSION"
             name="subtitlehub-candidate-${arch}"
             trap 'docker rm -fv "$name" >/dev/null 2>&1 || true' EXIT
             docker run -d --platform "linux/${arch}" --network none --name "$name" "$image"
@@ -151,7 +192,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: subtitlehub-v0.2.25-candidate-${{ github.sha }}
+          name: subtitlehub-v${{ needs.verify.outputs.version }}
           path: |
             /tmp/subtitlehub-amd64.tar
             /tmp/subtitlehub-arm64.tar

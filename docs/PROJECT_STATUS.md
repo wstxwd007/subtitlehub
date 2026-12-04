@@ -1,14 +1,14 @@
 # SubtitleHub 项目状态
 
-> 状态基线：`main` 最新提交 `1a37d5cb19c0561f8944649ec53b019e0091c830`（2026-11-29 UTC）。本文件记录本次治理审计可从仓库内容确认的事实；未实际运行的测试不标记为通过。
+> Candidate R1 以 v0.2.27 Adaptive UI 冻结提交 5f474b61 为基线。历史治理记录保留原有时点。
 
 ## 当前版本与交付形态
 
-- 开发目标：**v0.2.25 Candidate**；当前仍在 Draft PR #49 验证，尚未正式发布。
+- 开发目标：**v0.2.27 Candidate R1**，基于正式 v0.2.26 源码及已经审计的 Adaptive UI。
 - 产品：面向 NAS 的自托管字幕聚合、匹配、下载与本地字幕管理服务。
 - 镜像：`wstxwd007/subtitlehub`，多架构 `linux/amd64`、`linux/arm64`。
 - 持久化：SQLite（WAL）与独立媒体索引快照；容器升级通常保留 `/data`。
-- 发布：GitHub Actions 的 Docker Hub 工作流；版本标签触发正式版本构建，只有符合工作流条件的正式版本/主分支事件才生成 `latest`。详细行为以工作流为准。
+- 发布：GitHub Actions 的 Docker Hub 工作流；版本标签触发正式版本构建，只有符合工作流条件的稳定版本标签才提升 `latest`。详细行为以工作流为准。
 
 ## 技术架构
 

@@ -11,6 +11,8 @@
   --border: #e5e9f0;
   --primary: var(--brand);
   --primary-soft: #eaf1ff;
+  --service-start: #153e94;
+  --service-end: #2356c2;
   --green: #08774f;
   --green-soft: #e7f8f1;
   --red: #b4233b;
@@ -35,6 +37,8 @@
   --border: #263246;
   --primary: #6b9cff;
   --primary-soft: #192c50;
+  --service-start: #14294b;
+  --service-end: #203c70;
   --green: #43c995;
   --green-soft: #16382f;
   --red: #ff7d85;
@@ -60,6 +64,8 @@
     --border: #263246;
     --primary: #6b9cff;
     --primary-soft: #192c50;
+    --service-start: #14294b;
+    --service-end: #203c70;
     --green: #43c995;
     --green-soft: #16382f;
     --red: #ff7d85;

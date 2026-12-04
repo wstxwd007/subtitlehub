@@ -2,7 +2,9 @@ import { defineConfig } from '@playwright/test';
 
 const baseline = process.env.ADAPTIVE_BASELINE === '1';
 const real = Boolean(process.env.ADAPTIVE_REAL_URL);
-const stage = (real ? 'real-auth' : baseline ? 'baseline' : 'adaptive') +
+const r1 = process.env.ADAPTIVE_R1_BUILD === '1' || process.env.ADAPTIVE_R1_REFERENCE === '1';
+const evidence = r1 ? '../.build/candidate-r1' : '../.build/adaptive-ui';
+const stage = (real ? 'real-auth' : process.env.ADAPTIVE_R1_REFERENCE === '1' ? 'before' : baseline ? 'baseline' : 'adaptive') +
   (process.env.ADAPTIVE_REPORT_VARIANT === 'firefox' ? '-firefox' : '');
 
 export default defineConfig({
@@ -10,8 +12,9 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 5_000 },
   workers: 2,
-  outputDir: '../.build/adaptive-ui/results/' + stage,
-  reporter: [['list'], ['html', { outputFolder: '../.build/adaptive-ui/report/' + stage, open: 'never' }]],
+  outputDir: evidence + '/results/' + stage,
+  reporter: [['list'], ['html', { outputFolder: evidence + '/report/' + stage, open: 'never' }]],
+  snapshotPathTemplate: '{testDir}/visual-baseline/{platform}/{projectName}/{arg}{ext}',
   use: { locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce', trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   globalSetup: real ? undefined : './e2e/serve.mjs',
   projects: [

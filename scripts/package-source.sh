@@ -2,7 +2,7 @@
 set -eu
 
 project_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-version=${VERSION:-0.2.24}
+version=${VERSION:-$(sh "$project_root/scripts/release-version.sh")}
 output=${1:-"$project_root/../SubtitleHub-v${version}-source.zip"}
 
 if [ -e "$output" ]; then
@@ -10,7 +10,7 @@ if [ -e "$output" ]; then
   exit 1
 fi
 
-for required in Dockerfile Dockerfile.fast go.mod cmd/subtitlehub/main.go internal/webui/embed.go web/package-lock.json scripts/docker-fast.sh scripts/healthcheck.sh; do
+for required in Dockerfile Dockerfile.fast go.mod cmd/subtitlehub/VERSION cmd/subtitlehub/main.go internal/webui/embed.go web/package-lock.json scripts/docker-fast.sh scripts/healthcheck.sh; do
   if [ ! -f "$project_root/$required" ]; then
     echo "required source file is missing: $required" >&2
     exit 1

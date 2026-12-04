@@ -21,15 +21,15 @@ jobs:
         run: |
           ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.{yml,yaml}").each { |path| YAML.load_file(path); puts "Valid YAML: #{path}" }'
 
-      - name: Verify Docker tag policy
-        run: bash scripts/test-docker-tag-policy.sh
-
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
+
+      - name: Verify Docker tag policy
+        run: bash scripts/test-docker-tag-policy.sh
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

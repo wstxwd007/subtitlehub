@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version as sourceVersion } from '../package.json';
   import { buildConfigUpdate, credentialEndpoints } from './config-update';
   import { onMount, tick } from 'svelte';
   import { mediaRefreshRetryDelay, normalizeArray, normalizeMediaItems, normalizeOverviewResponse } from './admin-state';
@@ -293,7 +294,7 @@
     { id: 'tasks', label: '任务记录' },
     { id: 'settings', label: '服务设置' }
   ];
-	const frontendVersion = import.meta.env.VITE_APP_VERSION || '0.2.24';
+	const frontendVersion = import.meta.env.VITE_APP_VERSION || sourceVersion;
 	const frontendBundle = (() => {
 		try {
 			const filename = new URL(import.meta.url).pathname.split('/').pop() || '';
@@ -1874,7 +1875,7 @@
 		  {/if}
 
           {#if mediaLibrary}
-            <section class="stat-grid" aria-label="媒体库统计">
+            <section class="stat-grid library-stats" aria-label="媒体库统计">
               <StatCard label="视频总数" value={mediaPageModel.stats.total} hint={mediaPageModel.scopeLabel} />
               <StatCard tone="green" label={embeddedCoverageKnown ? '有中文字幕' : '已有外挂中文'} value={embeddedCoverageKnown ? mediaPageModel.stats.withChineseCoverage : mediaPageModel.stats.withChinese}
                 hint={embeddedCoverageKnown ? '外挂 ' + mediaPageModel.stats.withChinese + ' · 内嵌 ' + mediaPageModel.stats.embeddedChinese + '（可能重叠）' : mediaPageModel.scopeLabel} />
@@ -2301,7 +2302,7 @@
 		<section class="panel settings-panel provider-order-panel">
 		  <div class="settings-title">
 			<div class="settings-icon blue">⇅</div>
-			<div><h2>字幕源管理与顺序</h2><p>搜索展示和自动下载使用两套独立顺序；下载失败或熔断后严格尝试下一个来源。</p></div>
+			<div><h2>字幕源管理与顺序</h2><p>分别调整并发搜索结果与自动下载的优先顺序。</p></div>
 			<ActionBar label="字幕源操作">
               <button class="button secondary" type="button" disabled={testingProviders} on:click={testProviders}>{testingProviders ? '检测中…' : '检测连接'}</button>
               <button class="button secondary" type="button" on:click={addCustomProvider}>添加字幕源</button>

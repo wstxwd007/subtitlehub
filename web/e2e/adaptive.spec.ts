@@ -1,6 +1,6 @@
 import { chromium, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { expect, fixtureNewPassword, fixturePassword, install, test } from './fixture';
+import { expect, fixtureNewPassword, fixturePassword, install, showcaseCount, showcaseTitle, test } from './fixture';
 
 async function nav(page: Page, label: string) {
   await page.getByRole('navigation', { name: '主要导航' }).getByRole('button', { name: label, exact: true }).click();
@@ -357,7 +357,8 @@ test('visible shell and key text colors meet contrast targets in both themes', a
       const collapse = document.querySelector('.sidebar-toggle')!.getBoundingClientRect();
       return {
         pairs: [['text', 'bg'], ['muted', 'panel'], ['primary', 'primary-soft'], ['green', 'green-soft'],
-          ['red', 'red-soft'], ['amber', 'amber-soft']].map(([fg, bg]) => [color(fg), color(bg)]),
+          ['red', 'red-soft'], ['amber', 'amber-soft']].map(([fg, bg]) => [color(fg), color(bg)])
+          .concat([['#fff', color('service-start')], ['#eaf1ff', color('service-end')]]),
         overlap: brand.right > collapse.left && brand.left < collapse.right
       };
     });
@@ -436,4 +437,31 @@ test('desktop drag changes only the selected provider priority', async ({ page, 
   );
   await expect(search.locator('.provider-order-list > div').first()).toContainText('OpenSubtitles');
   expect(await download.locator('.provider-order-list').innerText()).toBe(initial);
+});
+
+test('Candidate R1 shows the library above the phone fold and wraps tablet metrics', async ({ page, fixture }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture({ showcase: true });
+  await page.goto('/');
+  await nav(page, '字幕搜索');
+  const stats = page.locator('.library-stats');
+  await expect(stats).toContainText(String(showcaseCount));
+  const cards = page.locator('.media-folder-card');
+  await expect(cards).toHaveCount(4);
+  const top = await cards.first().evaluate(card => card.getBoundingClientRect().top);
+  const navTop = await page.getByRole('navigation', { name: '主要导航' }).evaluate(nav => nav.getBoundingClientRect().top);
+  expect(top + 32).toBeLessThan(navTop);
+  const columns = () => stats.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length);
+  await page.setViewportSize({ width: 834, height: 1194 });
+  await expect.poll(columns).toBe(2);
+  await page.setViewportSize({ width: 1194, height: 834 });
+  await expect.poll(columns).toBe(4);
+  await page.getByRole('button', { name: '全部媒体', exact: true }).click();
+  await page.getByRole('button', { name: /^全部 \d/ }).click();
+  await page.getByRole('textbox', { name: '筛选视频或字幕文件' }).fill(showcaseTitle);
+  await expect(page.getByRole('heading', { name: showcaseTitle, exact: true })).toBeVisible();
+  const poster = page.locator('.media-poster img');
+  await poster.scrollIntoViewIfNeeded();
+  await expect.poll(() => poster.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([320, 480]);
+  await noOverflow(page);
 });

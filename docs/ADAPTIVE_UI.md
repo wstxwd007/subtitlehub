@@ -66,3 +66,11 @@ CI 使用 `npx playwright install --with-deps chromium webkit firefox` 并执行
 ## 迁移与回滚
 
 构建前端需要现有 API 与状态模型。源码不含状态迁移，现有 Go、SQLite 和媒体索引代码可沿用。回滚 UI 时以 v0.2.26 提交重新构建前端和同版本服务资源，遵循现有发布流程。
+
+## Candidate R1 视觉证据
+
+截图使用同一批合成媒体和任务数据。场景包含 4 个根目录、185 个视频、500 条已加载任务、长中文片名以及 320×480 的 PNG 海报。每个浏览器有 4 个窗口尺寸、深浅主题和 5 个画面，其中媒体库包括目录视图和长片名海报视图。浏览器版本、系统字体和系统设置须在同一对照中一致。
+
+生成 R1 截图时先运行 `npm run build -- --outDir ../.build/candidate-r1/dist`，设置 `ADAPTIVE_R1_BUILD=1` 后运行 `npm run test:e2e -- screenshots.spec.ts`。本地对照可将冻结提交的产物保存在 `.build/adaptive-ui/adaptive-dist`，设置 `ADAPTIVE_R1_REFERENCE=1`，用同一套截图用例采集。输出分别位于 `.build/candidate-r1/screenshots/adaptive` 和 `.build/candidate-r1/screenshots/before`。
+
+截图审批后，将批准的 PNG 保存到 `web/e2e/visual-baseline/<platform>/<browser>/`，保留截图文件名。设定 `ADAPTIVE_VISUAL_COMPARE=1`，执行 `npm run test:e2e -- screenshots.spec.ts --update-snapshots=none`。缺少批准文件会直接失败，像素有差异时 Playwright 生成差异图和失败记录。采集过程只写证据目录。安装和运行版本、平台与字体需和批准环境一致。

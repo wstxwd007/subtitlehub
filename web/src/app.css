@@ -2007,8 +2007,7 @@ th {
 }
 
 .record-focus {
-  border-color: color-mix(in srgb, var(--primary) 46%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 9%, transparent), var(--shadow);
+  scroll-margin-block-start: var(--space-2);
 }
 
 .task-targets {

@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 
 const web = fileURLToPath(new URL('..', import.meta.url));
-const root = resolve(web, process.env.ADAPTIVE_BASELINE === '1' ? '../.build/adaptive-ui/baseline-dist' : '../internal/webui/dist');
+const dist = process.env.ADAPTIVE_BASELINE === '1' ? '../.build/adaptive-ui/baseline-dist'
+  : process.env.ADAPTIVE_R1_REFERENCE === '1' ? '../.build/adaptive-ui/adaptive-dist'
+  : process.env.ADAPTIVE_R1_BUILD === '1' ? '../.build/candidate-r1/dist'
+  : '../internal/webui/dist';
+const root = resolve(web, dist);
 
 export default async function startFixtureServer() {
   const assets = join(root, 'assets');

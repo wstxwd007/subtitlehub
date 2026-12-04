@@ -2,6 +2,7 @@
 
 ARG NODE_IMAGE=node:24-alpine@sha256:50c8e8ca1d27439048670df5883f32d57cf81cff6233222c893fd0d9884cbd81
 ARG GO_IMAGE=golang:1.26-alpine@sha256:30b1e546a9c7fa3b747c2bdba3a0c7bdf3a02ebb4c5b8405d2f948d7e8aac4ec
+ARG APP_VERSION=0.2.27
 ARG RUNTIME_IMAGE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 FROM ${NODE_IMAGE} AS web-builder
@@ -11,7 +12,7 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run check && npm test
-ARG APP_VERSION=0.2.25
+ARG APP_VERSION
 ENV VITE_APP_VERSION=${APP_VERSION}
 RUN npm run build
 
@@ -28,7 +29,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go test ./...
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go vet ./...
-ARG APP_VERSION=0.2.25
+ARG APP_VERSION
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go build -trimpath \
       -ldflags="-s -w -X main.version=${APP_VERSION}" \
@@ -55,7 +56,7 @@ COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY scripts/healthcheck.sh /usr/local/bin/healthcheck.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh
 COPY --from=go-builder /out/subtitlehub /usr/local/bin/subtitlehub
-ARG APP_VERSION=0.2.25
+ARG APP_VERSION
 LABEL org.opencontainers.image.title="SubtitleHub" \
       org.opencontainers.image.version="${APP_VERSION}"
 ENV TZ=Asia/Shanghai \
