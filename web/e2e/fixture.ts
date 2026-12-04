@@ -103,10 +103,10 @@ export const fixtureNewPassword = 'test-only-new-password';
 
 type Controls = {
   authenticated?: boolean; empty?: boolean; configFailure?: boolean; searchDelay?: boolean;
-  manyTasks?: boolean; showcase?: boolean; conflict?: boolean; mismatch?: boolean; scanFailure?: boolean;
+  manyTasks?: boolean; showcase?: boolean; conflict?: boolean; mismatch?: boolean; scanFailure?: boolean; paginationTasks?: boolean;
 };
 
-export const test = base.extend<{ fixture: (controls?: Controls) => Promise<{ calls: string[]; releaseSearch: () => void }> }>({
+export const test = base.extend<{ fixture: (controls?: Controls) => ReturnType<typeof install> }>({
   baseURL: async ({}, use) => {
     const port = process.env.ADAPTIVE_FIXTURE_PORT;
     if (!port) throw new Error('The isolated fixture server did not provide a port');
@@ -142,6 +142,18 @@ export async function install(page: Page, origin: string, controls: Controls, un
   const list = controls.empty ? [] : controls.manyTasks || controls.showcase
     ? [...tasks, ...Array.from({ length: 495 }, (_, index) => ({ ...tasks[2 + index % 3], id: 'history-' + index, target: controls.showcase ? showcaseItems[index % showcaseItems.length].path : tasks[3].target }))]
     : tasks;
+  const paginationList = controls.paginationTasks ? Array.from({ length: 500 }, (_, index) => {
+    const failed = index === 0 || (index >= 2 && index <= 287);
+    const template = failed ? tasks[1] : tasks[0];
+    return {
+      ...template, id: 'pagination-' + index,
+      target: index < 2 ? template.target : movieRoot + '/分页条目 ' + index + '.mkv',
+      scan_id: index < 2 ? 'scan-today' : '',
+      occurrences: index === 0 ? 3 : failed && index <= 146 ? 2 : 1,
+      started_at: new Date(Date.parse(recorded) - index * 60_000).toISOString()
+    };
+  }) : [];
+  let taskCount = paginationList.length;
   const checking = () => ({ revision: settings.revision, providers: [
     { id: 'assrt', type: 'assrt', configured: { token: assrtConfigured } },
     { id: 'opensubtitles', type: 'opensubtitles', configured: { api_key: true } }
@@ -196,7 +208,7 @@ export async function install(page: Page, origin: string, controls: Controls, un
         return ok({ version, web_bundle: controls.mismatch ? 'index-mismatch.js' : undefined, uptime_seconds: 265_260, scanning,
           counters: { scan_id: 'scan-today', scanned_videos: 12, matched_subtitles: 7, downloaded: 4, failed: 3, last_scan_at: recorded },
           provider_status: controls.empty ? [] : providers, recent_tasks: controls.empty ? [] : tasks.slice(0, 3) });
-      case 'GET /api/admin/tasks': return ok(list);
+      case 'GET /api/admin/tasks': return ok(controls.paginationTasks ? paginationList.slice(0, taskCount).reverse() : list);
       case 'GET /api/admin/downloads': return ok(controls.empty ? [] : downloads);
       case 'GET /api/admin/config': return controls.configFailure ? fail(503, '测试配置暂时不可用') : ok(settings);
       case 'PUT /api/admin/config': {
@@ -266,5 +278,5 @@ export async function install(page: Page, origin: string, controls: Controls, un
     }
     return reject('unregistered');
   });
-  return { calls, releaseSearch };
+  return { calls, releaseSearch, setTaskCount: (count: number) => { taskCount = count; } };
 }

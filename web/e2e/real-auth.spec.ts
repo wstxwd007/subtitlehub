@@ -37,7 +37,7 @@ test('isolated Go server bootstrap, login and real password session revocation',
     expect(session.ok()).toBe(true);
     await navigation.getByRole('button', { name: '服务设置' }).click();
     await expect(page.getByRole('heading', { name: '字幕源管理与顺序' })).toBeVisible();
-    await page.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: '账户与安全' }).click();
+    await page.getByRole('tablist', { name: '设置分类' }).getByRole('tab', { name: '账户与安全' }).click();
     await page.getByRole('button', { name: '修改密码' }).click();
     await page.locator('#change-current-password').fill(fixturePassword);
     await page.locator('#change-new-password').fill(fixtureNewPassword);

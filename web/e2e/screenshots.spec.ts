@@ -16,6 +16,7 @@ const pages = [
 
 const baseline = process.env.ADAPTIVE_BASELINE === '1';
 const reference = process.env.ADAPTIVE_R1_REFERENCE === '1';
+const r2 = process.env.ADAPTIVE_R2_BUILD === '1';
 const compare = process.env.ADAPTIVE_VISUAL_COMPARE === '1';
 const imageOptions = { animations: 'disabled', caret: 'hide', scale: 'css' } as const;
 if (compare && (baseline || reference)) throw new Error('Compare requires the current application');
@@ -32,7 +33,8 @@ for (const [device, width, height] of layouts) {
         await fixture({ showcase: !baseline });
         await page.goto('/');
         await expect(page.getByRole('heading', { name: '运行概览', exact: true })).toBeVisible();
-        const root = baseline ? '../.build/adaptive-ui/screenshots/baseline' : '../.build/candidate-r1/screenshots/' + stage;
+        const evidence = r2 ? '../.build/candidate-r2' : '../.build/candidate-r1';
+        const root = baseline ? '../.build/adaptive-ui/screenshots/baseline' : evidence + '/screenshots/' + stage;
         const out = root + '/' + info.project.name;
         mkdirSync(out, { recursive: true });
         for (const [key, label, marker] of pages) {
@@ -65,7 +67,11 @@ for (const [device, width, height] of layouts) {
           await page.evaluate(async () => {
             window.scrollTo(0, 0);
             await document.fonts.ready;
-            await Promise.all(Array.from(document.images, img => img.decode().catch(() => {})));
+            const visibleImages = Array.from(document.images).filter(img => {
+              const rect = img.getBoundingClientRect();
+              return rect.bottom > 0 && rect.top < innerHeight;
+            });
+            await Promise.all(visibleImages.map(img => img.decode().catch(() => {})));
           });
           const file = device + '-' + theme + '-' + key + '.png';
           const path = out + '/' + file;

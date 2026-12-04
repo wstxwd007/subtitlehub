@@ -7,11 +7,11 @@
   export let onSelect: (id: string) => void;
 </script>
 
-<nav class="adaptive-navigation" aria-label="主要导航">
+<nav id="main-navigation" class="adaptive-navigation" aria-label="主要导航">
   {#each items as item (item.id)}
-    <button type="button" aria-current={current === item.id ? 'page' : undefined} title={item.label} on:click={() => onSelect(item.id)}>
-      <span class="nav-icon">{@render icon(item.id)}</span>
-      <span class="nav-label">{item.label}</span>
+    <button type="button" aria-current={current === item.id ? 'page' : undefined} aria-label={item.label} title={item.label} on:click={() => onSelect(item.id)}>
+      <span class="nav-icon" aria-hidden="true">{@render icon(item.id)}</span>
+      <span class="nav-label" aria-hidden="true">{item.label}</span>
     </button>
   {/each}
 </nav>

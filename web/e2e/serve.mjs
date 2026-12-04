@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 const web = fileURLToPath(new URL('..', import.meta.url));
 const dist = process.env.ADAPTIVE_BASELINE === '1' ? '../.build/adaptive-ui/baseline-dist'
   : process.env.ADAPTIVE_R1_REFERENCE === '1' ? '../.build/adaptive-ui/adaptive-dist'
+  : process.env.ADAPTIVE_R2_BUILD === '1' ? '../.build/candidate-r2/dist'
   : process.env.ADAPTIVE_R1_BUILD === '1' ? '../.build/candidate-r1/dist'
   : '../internal/webui/dist';
 const root = resolve(web, dist);

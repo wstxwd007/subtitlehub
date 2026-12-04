@@ -3,9 +3,10 @@ import { defineConfig } from '@playwright/test';
 const baseline = process.env.ADAPTIVE_BASELINE === '1';
 const real = Boolean(process.env.ADAPTIVE_REAL_URL);
 const r1 = process.env.ADAPTIVE_R1_BUILD === '1' || process.env.ADAPTIVE_R1_REFERENCE === '1';
-const evidence = r1 ? '../.build/candidate-r1' : '../.build/adaptive-ui';
+const r2 = process.env.ADAPTIVE_R2_BUILD === '1';
+const evidence = r2 ? '../.build/candidate-r2' : r1 ? '../.build/candidate-r1' : '../.build/adaptive-ui';
 const stage = (real ? 'real-auth' : process.env.ADAPTIVE_R1_REFERENCE === '1' ? 'before' : baseline ? 'baseline' : 'adaptive') +
-  (process.env.ADAPTIVE_REPORT_VARIANT === 'firefox' ? '-firefox' : '');
+  (process.env.ADAPTIVE_REPORT_VARIANT === 'firefox' ? '-firefox' : process.env.ADAPTIVE_REPORT_VARIANT === 'linux' ? '-linux' : '');
 
 export default defineConfig({
   testDir: './e2e',

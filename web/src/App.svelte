@@ -12,10 +12,8 @@
   import { matchEvidenceChips } from './match-evidence';
 	import { providerTestNotice } from './provider-status';
   import {
-    readSidebarPreference,
     readStorageValue,
     safeLocalStorage,
-    writeSidebarPreference,
     writeStorageValue
   } from './sidebar-state';
   import {
@@ -31,9 +29,12 @@
     searchResultStatusLabel
   } from './search-results';
   import {
+    newestTasksFirst,
     normalizeDownloadRecords,
     normalizeTaskRecords
   } from './task-records';
+  import { clampPage, parsePageSize, type PageSize } from './pagination';
+  import { dialogFade } from './motion';
   import SubtitleManager from './SubtitleManager.svelte';
   import RenderBoundary from './RenderBoundary.svelte';
   import AuthGate from './AuthGate.svelte';
@@ -307,9 +308,11 @@
   let section: Section = 'overview';
   let theme: Theme = 'system';
   const browserStorage = () => safeLocalStorage(typeof window !== 'undefined' ? window : null);
-  let sidebarCollapsed = readSidebarPreference(browserStorage());
   let settingsCategory: SettingsCategory = 'providers';
   let selectedTask = '';
+  const taskPageSizeKey = 'subtitlehub-task-page-size';
+  let taskPage = 1;
+  let taskPageSize = parsePageSize(readStorageValue(browserStorage(), taskPageSizeKey));
   let selectedDownload = '';
   let overview: Overview | null = null;
   let config: Config | null = null;
@@ -438,7 +441,9 @@
 	$: scopedTasks = taskCurrentScan && overview?.counters.scan_id
 		? tasks.filter((task) => task.scan_id === overview?.counters.scan_id)
 		: tasks;
-	$: filteredTasks = scopedTasks.filter((task) => taskStatusFilter === 'all' || task.status === taskStatusFilter);
+	$: filteredTasks = newestTasksFirst(scopedTasks.filter((task) => taskStatusFilter === 'all' || task.status === taskStatusFilter));
+	$: taskPage = clampPage(taskPage, filteredTasks.length, taskPageSize);
+	$: visibleTasks = filteredTasks.slice((taskPage - 1) * taskPageSize, taskPage * taskPageSize);
 	$: failedTaskOccurrences = scopedTasks
 		.filter((task) => task.status === 'failed')
 		.reduce((count, task) => count + Math.max(1, task.occurrences || 0), 0);
@@ -1304,10 +1309,23 @@
     if (next === 'settings') void loadConfig(Boolean(configError));
   }
 
-	function toggleSidebar() {
-		sidebarCollapsed = !sidebarCollapsed;
-		writeSidebarPreference(browserStorage(), sidebarCollapsed);
-	}
+  function setTaskScope(current: boolean) {
+    if (current === taskCurrentScan) return;
+    taskCurrentScan = current;
+    taskPage = 1;
+  }
+
+  function setTaskStatus(status: TaskStatusFilter) {
+    if (status === taskStatusFilter) return;
+    taskStatusFilter = status;
+    taskPage = 1;
+  }
+
+  function setTaskPageSize(size: PageSize) {
+    taskPageSize = size;
+    taskPage = 1;
+    writeStorageValue(browserStorage(), taskPageSizeKey, String(size));
+  }
 
 	async function openMetric(action: string) {
 		if (action === 'search') {
@@ -1317,9 +1335,10 @@
 		taskStatusFilter = action === 'failed' ? 'failed' : 'all';
 		recordFocus = action === 'downloads' ? 'downloads' : 'tasks';
 		taskCurrentScan = action !== 'downloads' && Boolean(overview?.counters.scan_id);
+		taskPage = 1;
 		setSection('tasks');
 		await tick();
-		document.getElementById(recordFocus === 'downloads' ? 'download-records' : 'task-records')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+		document.getElementById(recordFocus === 'downloads' ? 'download-records' : 'task-records')?.scrollIntoView({ block: 'start' });
 	}
 
   function toggleTheme() {
@@ -1829,7 +1848,7 @@
   </svg>
 {/snippet}
 
-<AppShell {navigation} {section} icon={navIcon} onSelect={selectSection} collapsed={sidebarCollapsed} onToggle={toggleSidebar} {versionLabel} {shortVersion} {versionMismatch} inert={!authenticated}>
+<AppShell {navigation} {section} icon={navIcon} onSelect={selectSection} {versionLabel} {shortVersion} {versionMismatch} inert={!authenticated}>
   {#snippet themeControl()}
         <button class="icon-button" type="button" aria-label={'切换主题，当前：' + themeLabel()} title={'主题：' + themeLabel()} on:click={toggleTheme}>
           <svg class="navigation-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -2266,9 +2285,11 @@
         {/if}
       {:else if section === 'tasks'}
         <TasksPage title={pageTitle} {recordFocus} canScope={Boolean(overview?.counters.scan_id)} {taskCurrentScan} {taskStatusFilter} {taskStatusCounts}
-          {failedTaskOccurrences} scopedTaskCount={scopedTasks.length} {tasksLoading} {tasksLoaded} {tasksError} {filteredTasks} {selectedTask}
+          {failedTaskOccurrences} loadedTaskCount={tasks.length} scopedTaskCount={scopedTasks.length} filteredTaskCount={filteredTasks.length}
+          {tasksLoading} {tasksLoaded} {tasksError} {visibleTasks} {selectedTask} {taskPage} {taskPageSize}
           {downloadsLoading} {downloadsLoaded} {downloadsError} {downloads} {selectedDownload}
-          onRefresh={refreshRecords} onScope={(current) => taskCurrentScan = current} onStatusFilter={(status) => taskStatusFilter = status}
+          onRefresh={refreshRecords} onScope={setTaskScope} onStatusFilter={setTaskStatus}
+          onPage={(page) => taskPage = page} onPageSize={setTaskPageSize}
           onTaskSelect={(id) => selectedTask = id} onDownloadSelect={(id) => selectedDownload = id}
           onLoadTasks={loadTasks} onLoadDownloads={loadDownloads} onRenderError={reportRenderError} />
       {:else if section === 'settings'}
@@ -2316,7 +2337,7 @@
 				  <div class:disabled={!provider.enabled} class:dragging={draggedProvider?.id === provider.id && draggedProvider?.purpose === 'search'}>
 					<button class="provider-drag-handle" type="button" draggable={true} aria-label={'拖动 ' + provider.name + ' 调整搜索顺序'} on:dragstart={(event) => startProviderDrag(event, provider.id, 'search')} on:dragover|preventDefault on:drop={() => dropProvider(provider.id, 'search')} on:dragend={() => draggedProvider = null}>⠿</button>
 					<span class="provider-order-index">{index + 1}</span><div><strong>{provider.name}</strong><small>{provider.enabled ? '已启用' : '已停用'}</small></div>
-					<button type="button" title="上移" disabled={index === 0} on:click={() => moveProvider(provider.id, -1, 'search')}>↑</button><button type="button" title="下移" disabled={index === providerSearchOrderRows.length - 1} on:click={() => moveProvider(provider.id, 1, 'search')}>↓</button>
+					<button type="button" title="上移" aria-label={'上移 ' + provider.name} disabled={index === 0} on:click={() => moveProvider(provider.id, -1, 'search')}>↑</button><button type="button" title="下移" aria-label={'下移 ' + provider.name} disabled={index === providerSearchOrderRows.length - 1} on:click={() => moveProvider(provider.id, 1, 'search')}>↓</button>
 				  </div>
 				{/each}
 			  </div>
@@ -2328,7 +2349,7 @@
 				  <div class:disabled={!provider.enabled} class:dragging={draggedProvider?.id === provider.id && draggedProvider?.purpose === 'download'}>
 					<button class="provider-drag-handle" type="button" draggable={true} aria-label={'拖动 ' + provider.name + ' 调整下载顺序'} on:dragstart={(event) => startProviderDrag(event, provider.id, 'download')} on:dragover|preventDefault on:drop={() => dropProvider(provider.id, 'download')} on:dragend={() => draggedProvider = null}>⠿</button>
 					<span class="provider-order-index">{index + 1}</span><div><strong>{provider.name}</strong><small>{provider.type} · {provider.builtin ? '内置' : '自定义'}</small></div>
-					<button type="button" title="上移" disabled={index === 0} on:click={() => moveProvider(provider.id, -1, 'download')}>↑</button><button type="button" title="下移" disabled={index === providerDownloadOrderRows.length - 1} on:click={() => moveProvider(provider.id, 1, 'download')}>↓</button>
+					<button type="button" title="上移" aria-label={'上移 ' + provider.name} disabled={index === 0} on:click={() => moveProvider(provider.id, -1, 'download')}>↑</button><button type="button" title="下移" aria-label={'下移 ' + provider.name} disabled={index === providerDownloadOrderRows.length - 1} on:click={() => moveProvider(provider.id, 1, 'download')}>↓</button>
 				  </div>
 				{/each}
 			  </div>
@@ -2509,7 +2530,7 @@
   {/if}
 
 	{#if subtitleManagerOpen}
-	  <div class="upload-backdrop subtitle-management-backdrop" role="presentation" on:click={() => subtitleManagerOpen = false}>
+	  <div class="upload-backdrop subtitle-management-backdrop" role="presentation" transition:dialogFade on:click={() => subtitleManagerOpen = false}>
 		<div class="subtitle-management-dialog" role="dialog" aria-modal="true" aria-label={subtitleManagerHeading} tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
 		  <button class="folder-picker-close subtitle-management-close" type="button" aria-label="关闭字幕管理" on:click={() => subtitleManagerOpen = false}>×</button>
 		  <SubtitleManager request={api} notify={notify} onChanged={subtitleInventoryChanged} videoPaths={subtitleManagerPaths} heading={subtitleManagerHeading} compact={true} />
@@ -2518,7 +2539,7 @@
 	{/if}
 
 	{#if uploadOpen && uploadTarget}
-	  <div class="upload-backdrop" role="presentation" on:click={closeUploadFromBackdrop}>
+	  <div class="upload-backdrop" role="presentation" transition:dialogFade on:click={closeUploadFromBackdrop}>
 		<div class="upload-dialog" role="dialog" aria-modal="true" aria-labelledby="upload-title">
 		  <header>
 			<div><span class="section-tag">LOCAL SUBTITLE UPLOAD</span><h2 id="upload-title">{uploadScope === 'series' ? '为整部剧批量上传字幕' : '上传本地字幕'}</h2></div>
@@ -2560,7 +2581,7 @@
 	{/if}
 
 	{#if folderPickerOpen}
-	  <div class="folder-picker-backdrop" role="presentation" on:click={closeFolderPickerFromBackdrop}>
+	  <div class="folder-picker-backdrop" role="presentation" transition:dialogFade on:click={closeFolderPickerFromBackdrop}>
 		<div class="folder-picker" role="dialog" aria-modal="true" aria-labelledby="folder-picker-title">
 		  <header>
 			<div><span class="section-tag">CONTAINER DIRECTORY</span><h2 id="folder-picker-title">{folderPickerTarget === 'media' ? '选择扫描目录' : '选择仅手动目录'}</h2></div>

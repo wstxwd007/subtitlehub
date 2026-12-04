@@ -2,12 +2,12 @@ name: Candidate Verification
 
 on:
   push:
-    branches: [feat/v0.2.27-candidate-r1]
+    branches: [feat/v0.2.27-candidate-r1, feat/v0.2.27-candidate-r2]
     paths: [.github/candidate-verify.trigger]
   workflow_dispatch:
     inputs:
       commit:
-        description: Full SHA of the commit to verify on the Candidate R1 branch
+        description: Full SHA of the commit to verify on the selected Candidate branch
         required: true
         type: string
 
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/feat/v0.2.27-candidate-r1'
+    if: github.ref == 'refs/heads/feat/v0.2.27-candidate-r1' || github.ref == 'refs/heads/feat/v0.2.27-candidate-r2'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.source.outputs.version }}
@@ -61,7 +61,7 @@ jobs:
           VITE_APP_VERSION: ${{ steps.source.outputs.version }}
         run: |
           npx playwright install --with-deps chromium webkit firefox
-          npm run test:e2e -- adaptive.spec.ts
+          npm run test:e2e -- adaptive.spec.ts candidate-r2.spec.ts motion-r2.spec.ts
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -80,7 +80,7 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
   build-and-scan:
-    if: github.ref == 'refs/heads/feat/v0.2.27-candidate-r1'
+    if: github.ref == 'refs/heads/feat/v0.2.27-candidate-r1' || github.ref == 'refs/heads/feat/v0.2.27-candidate-r2'
     needs: verify
     runs-on: ubuntu-latest
     steps:

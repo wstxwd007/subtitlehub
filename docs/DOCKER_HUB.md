@@ -6,7 +6,7 @@
 
 cmd/subtitlehub/VERSION 是源码基线版本。Go 默认版本、Make、源码包、加速构建及工作流版本解析从该文件取值。前端的 npm 清单与锁文件和 Dockerfile 的 ARG 默认值是构建工具所需镜像值，由版本测试检查一致性。显式构建版本同时注入前端、Go 与 OCI 元数据。
 
-稳定与预发布版本从 Git 版本标签取得。Candidate 使用 <源码版本>-candidate.<完整 SHA>，开发镜像使用 <源码版本>-dev.<短 SHA>，PR 构建使用 <源码版本>-pr.<完整 SHA>。Candidate Verification 从 feat/v0.2.27-candidate-r1 运行，手动运行要求输入完整提交 SHA，与事件及检出提交逐一比对。
+稳定与预发布版本从 Git 版本标签取得。Candidate 使用 <源码版本>-candidate.<完整 SHA>，开发镜像使用 <源码版本>-dev.<短 SHA>，PR 构建使用 <源码版本>-pr.<完整 SHA>。Candidate Verification 的分支名单包括 `feat/v0.2.27-candidate-r1` 和 `feat/v0.2.27-candidate-r2`，手动运行要求输入完整提交 SHA，与事件及检出提交逐一比对。
 
 本地 make package 导出双架构 OCI 归档到 .build，正式镜像发布由 Docker Hub 工作流处理。
 

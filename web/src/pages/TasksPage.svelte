@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import AdaptiveList from '../components/AdaptiveList.svelte';
+  import AdaptivePagination from '../components/AdaptivePagination.svelte';
+  import type { PageSize } from '../pagination';
   import { formatTime } from '../presentation';
   import { matchEvidenceChips } from '../match-evidence';
   import { releaseFitStatusLabel } from '../search-results';
@@ -14,11 +17,15 @@
   export let taskStatusFilter: TaskStatusFilter;
   export let taskStatusCounts: Record<TaskStatusFilter, number>;
   export let failedTaskOccurrences: number;
+  export let loadedTaskCount: number;
   export let scopedTaskCount: number;
   export let tasksLoading: boolean;
   export let tasksLoaded: boolean;
   export let tasksError: string;
-  export let filteredTasks: Task[];
+  export let filteredTaskCount: number;
+  export let visibleTasks: Task[];
+  export let taskPage: number;
+  export let taskPageSize: PageSize;
   export let selectedTask: string;
   export let downloadsLoading: boolean;
   export let downloadsLoaded: boolean;
@@ -28,6 +35,8 @@
   export let onRefresh: () => void;
   export let onScope: (current: boolean) => void;
   export let onStatusFilter: (status: TaskStatusFilter) => void;
+  export let onPage: (page: number) => void;
+  export let onPageSize: (size: PageSize) => void;
   export let onTaskSelect: (id: string) => void;
   export let onDownloadSelect: (id: string) => void;
   export let onLoadTasks: () => void;
@@ -38,6 +47,15 @@
     { id: 'all', label: '全部' }, { id: 'failed', label: '失败' }, { id: 'partial', label: '部分完成' },
     { id: 'success', label: '成功' }, { id: 'running', label: '进行中' }
   ];
+
+  let taskHeading: HTMLHeadingElement;
+  async function goToTaskPage(page: number) {
+    if (page === taskPage) return;
+    onPage(page);
+    await tick();
+    taskHeading?.scrollIntoView({ block: 'start' });
+    taskHeading?.focus({ preventScroll: true });
+  }
 </script>
 
 {#snippet taskMatchEvidence(task: Task)}
@@ -54,8 +72,11 @@
 </PageHeader>
 		<section class="panel" id="task-records" class:record-focus={recordFocus === 'tasks'}>
           <div class="panel-heading">
-			<h2>处理记录</h2>
-			<span class="count-badge">{filteredTasks.length} 条记录</span>
+			<h2 bind:this={taskHeading} tabindex="-1">处理记录</h2>
+			<div class="record-counts">
+			  {#if loadedTaskCount !== filteredTaskCount}<span>已加载 {loadedTaskCount} 条</span>{/if}
+			  <span class="count-badge">{filteredTaskCount} 条记录</span>
+			</div>
 		  </div>
           <div class="task-filter-bar">
             <div class="task-filter-group" role="group" aria-label="时间范围">
@@ -80,8 +101,8 @@
             <div class="panel-loader" aria-label="正在加载任务记录"><span></span><span></span><span></span></div>
           {:else if tasksError && !tasksLoaded}
             <div class="empty-state"><b>任务记录暂时不可用</b><span>这不会影响字幕搜索和服务设置。</span></div>
-          {:else if filteredTasks.length}
-            <AdaptiveList items={filteredTasks} selected={selectedTask} onSelect={onTaskSelect} label="任务记录" entity="task" {onRenderError} columns={['状态', '任务与目标', '来源', '时间']}>
+          {:else if visibleTasks.length}
+            <AdaptiveList items={visibleTasks} selected={selectedTask} onSelect={onTaskSelect} label="任务记录" entity="task" {onRenderError} columns={['状态', '任务与目标', '来源', '时间']}>
               {#snippet row(task)}
                 <span class="status-label {task.status}">{taskStatusLabel(task.status)}{(task.occurrences || 1) > 1 ? ' ×' + task.occurrences : ''}</span>
                 <span class="record-row-title"><strong>{taskTypeLabel(task.type)}</strong><small>{shortTaskTarget(task)}</small></span>
@@ -107,6 +128,10 @@
 			<div class="empty-state"><b>当前筛选没有任务记录</b><span>切换状态筛选可查看其他记录。</span></div>
 		  {:else}
 			<div class="empty-state"><b>暂无任务记录</b><span>尚未执行字幕扫描。刷新媒体目录只更新索引；在运行概览点击“立即扫描”后会生成任务记录。</span></div>
+          {/if}
+          {#if tasksLoaded}
+            <AdaptivePagination label="任务记录分页" page={taskPage} size={taskPageSize} total={filteredTaskCount}
+              onPage={goToTaskPage} onSize={onPageSize} />
           {/if}
         </section>
 

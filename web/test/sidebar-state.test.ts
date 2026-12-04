@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   readStorageValue,
   readSidebarPreference,
+  sidebarIsExpanded,
   safeLocalStorage,
   SIDEBAR_STORAGE_KEY,
   writeSidebarPreference,
@@ -22,19 +23,19 @@ test('localStorage getter access is protected before any read or write', () => {
   assert.equal(safeLocalStorage(blocked as typeof available), null);
 });
 
-test('sidebar preference reads only the explicit collapsed value', () => {
-  assert.equal(readSidebarPreference({ getItem: () => 'true', setItem() {} }), true);
-  assert.equal(readSidebarPreference({ getItem: () => 'false', setItem() {} }), false);
-  assert.equal(readSidebarPreference({ getItem: () => 'invalid', setItem() {} }), false);
-  assert.equal(readSidebarPreference(null), false);
+test('sidebar preserves legacy manual choices and defaults to automatic', () => {
+  assert.equal(readSidebarPreference({ getItem: () => 'true', setItem() {} }), 'collapsed');
+  assert.equal(readSidebarPreference({ getItem: () => 'false', setItem() {} }), 'expanded');
+  assert.equal(readSidebarPreference({ getItem: () => 'invalid', setItem() {} }), 'auto');
+  assert.equal(readSidebarPreference(null), 'auto');
 });
 
 test('sidebar preference safely tolerates unavailable browser storage', () => {
-  assert.equal(readSidebarPreference({ getItem() { throw new Error('blocked'); }, setItem() {} }), false);
+  assert.equal(readSidebarPreference({ getItem() { throw new Error('blocked'); }, setItem() {} }), 'auto');
   assert.doesNotThrow(() => writeSidebarPreference({
     getItem: () => null,
     setItem() { throw new Error('blocked'); }
-  }, true));
+  }, 'collapsed'));
 });
 
 test('generic storage helpers protect theme reads and writes', () => {
@@ -51,6 +52,14 @@ test('sidebar preference writes the stable storage key and boolean value', () =>
   writeSidebarPreference({
     getItem: () => null,
     setItem(key, value) { writes.push([key, value]); }
-  }, true);
+  }, 'collapsed');
   assert.deepEqual(writes, [[SIDEBAR_STORAGE_KEY, 'true']]);
+});
+
+test('window capacity overrides expansion only while space is insufficient', () => {
+  assert.equal(sidebarIsExpanded('expanded', false, false), false);
+  assert.equal(sidebarIsExpanded('expanded', true, false), true);
+  assert.equal(sidebarIsExpanded('collapsed', true, true), false);
+  assert.equal(sidebarIsExpanded('auto', true, false), false);
+  assert.equal(sidebarIsExpanded('auto', true, true), true);
 });

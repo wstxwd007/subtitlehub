@@ -7,7 +7,7 @@ async function nav(page: Page, label: string) {
   await expect(page.getByRole('heading', { name: label, exact: true, level: 1 })).toBeVisible();
 }
 async function category(page: Page, label: string) {
-  await page.getByRole('navigation', { name: '设置分类' }).getByRole('button', { name: label, exact: true }).click();
+  await page.getByRole('tablist', { name: '设置分类' }).getByRole('tab', { name: label, exact: true }).click();
 }
 async function noOverflow(page: Page) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
@@ -24,7 +24,7 @@ test('four pages at window boundaries, foldable width and split screen', async (
   await page.goto('/');
   for (const label of ['运行概览', '字幕搜索', '任务记录', '服务设置']) {
     if (label !== '运行概览') await nav(page, label);
-    for (const [width, height] of [[280, 715], [320, 640], [599, 900], [600, 900], [719, 995], [839, 900], [840, 900], [1199, 900], [1200, 900], [1600, 900], [1920, 1000]]) {
+    for (const [width, height] of [[280, 715], [320, 640], [390, 844], [430, 932], [599, 900], [600, 900], [719, 995], [768, 1024], [834, 1194], [839, 900], [840, 900], [1024, 768], [1180, 820], [1199, 900], [1200, 900], [1280, 800], [1440, 900], [1600, 900], [1920, 1000]]) {
       await page.setViewportSize({ width, height });
       await noOverflow(page);
       const box = await page.getByRole('navigation', { name: '主要导航' }).boundingBox();
@@ -33,7 +33,7 @@ test('four pages at window boundaries, foldable width and split screen', async (
         expect(Math.round(box!.width)).toBe(width);
         expect(Math.round(box!.y + box!.height)).toBe(height);
       } else {
-        const expectedRail = width < 840 ? 72 : width < 1200 ? 208 : 216;
+        const expectedRail = width < 840 ? 64 : 208;
         expect(Math.round(box!.width)).toBe(expectedRail);
       }
     }

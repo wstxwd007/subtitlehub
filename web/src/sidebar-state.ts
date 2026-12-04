@@ -1,4 +1,7 @@
 export const SIDEBAR_STORAGE_KEY = 'subtitlehub-sidebar-collapsed';
+export const SIDEBAR_EXPANSION = '(width >= 720px)';
+export const SIDEBAR_AUTO_EXPANSION = '(width >= 840px)';
+export type SidebarPreference = 'auto' | 'expanded' | 'collapsed';
 
 type SidebarStorage = {
   getItem(key: string): string | null;
@@ -36,10 +39,18 @@ export function writeStorageValue(storage: SidebarStorage | null | undefined, ke
   }
 }
 
-export function readSidebarPreference(storage: SidebarStorage | null | undefined): boolean {
-  return readStorageValue(storage, SIDEBAR_STORAGE_KEY) === 'true';
+export function readSidebarPreference(storage: SidebarStorage | null | undefined): SidebarPreference {
+  const value = readStorageValue(storage, SIDEBAR_STORAGE_KEY);
+  if (value === 'true') return 'collapsed';
+  if (value === 'false') return 'expanded';
+  return 'auto';
 }
 
-export function writeSidebarPreference(storage: SidebarStorage | null | undefined, collapsed: boolean): void {
-  writeStorageValue(storage, SIDEBAR_STORAGE_KEY, String(collapsed));
+export function writeSidebarPreference(storage: SidebarStorage | null | undefined, preference: SidebarPreference): void {
+  const value = preference === 'auto' ? 'auto' : String(preference === 'collapsed');
+  writeStorageValue(storage, SIDEBAR_STORAGE_KEY, value);
+}
+
+export function sidebarIsExpanded(preference: SidebarPreference, canExpand: boolean, autoExpand: boolean): boolean {
+  return canExpand && (preference === 'expanded' || (preference === 'auto' && autoExpand));
 }
