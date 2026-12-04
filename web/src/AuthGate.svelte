@@ -13,6 +13,14 @@
  let loginError = '';
  $: if (initialized) { code = ''; confirmation = ''; }
 
+ function focusLogin(node: HTMLInputElement) {
+  queueMicrotask(() => {
+   if (node.isConnected && !matchMedia('(pointer: coarse)').matches && document.activeElement === document.body) {
+    node.focus({ preventScroll: true });
+   }
+  });
+ }
+
  async function setup() {
   if (busy || !setupAvailable) return;
   loginError = '';
@@ -83,7 +91,7 @@
   {:else}
    <form on:submit|preventDefault={login}>
     <label for="admin-password">管理员密码</label>
-    <input id="admin-password" type="password" autocomplete="current-password" bind:value={password} required autofocus />
+    <input id="admin-password" type="password" autocomplete="current-password" bind:value={password} required use:focusLogin />
     {#if loginError}<p class="auth-error" role="alert">{loginError}</p>{/if}
     <button class="auth-submit" type="submit" disabled={busy || !password}>{busy ? '正在验证…' : '登录'}</button>
    </form>
@@ -102,7 +110,7 @@
  input{box-sizing:border-box;width:100%;padding:13px 14px;border:1px solid var(--border,#394353);border-radius:10px;background:var(--surface,#10151f);color:inherit;font:inherit}
  input + label{margin-top:14px}
  details{font-size:13px;margin-top:12px}
- .auth-submit{width:100%;margin-top:18px;padding:13px;border:0;border-radius:10px;background:var(--accent,#4263eb);color:white;font:inherit;font-weight:700;cursor:pointer}
+ .auth-submit{width:100%;min-height:var(--touch-target);margin-top:18px;padding:13px;border:0;border-radius:10px;background:var(--accent,#4263eb);color:white;font:inherit;font-weight:700;cursor:pointer}
  .auth-submit:disabled{opacity:.55;cursor:not-allowed}
  .auth-description,.auth-footnote{color:var(--muted,#98a2b3);font-size:13px;line-height:1.7}
  .auth-command{padding:12px;border-radius:8px;background:var(--surface,#10151f);font-size:13px}

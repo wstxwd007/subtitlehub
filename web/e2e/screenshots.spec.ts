@@ -17,6 +17,7 @@ const pages = [
 const baseline = process.env.ADAPTIVE_BASELINE === '1';
 const reference = process.env.ADAPTIVE_R1_REFERENCE === '1';
 const r2 = process.env.ADAPTIVE_R2_BUILD === '1';
+const r3 = process.env.ADAPTIVE_R3_BUILD === '1';
 const compare = process.env.ADAPTIVE_VISUAL_COMPARE === '1';
 const imageOptions = { animations: 'disabled', caret: 'hide', scale: 'css' } as const;
 if (compare && (baseline || reference)) throw new Error('Compare requires the current application');
@@ -33,7 +34,7 @@ for (const [device, width, height] of layouts) {
         await fixture({ showcase: !baseline });
         await page.goto('/');
         await expect(page.getByRole('heading', { name: '运行概览', exact: true })).toBeVisible();
-        const evidence = r2 ? '../.build/candidate-r2' : '../.build/candidate-r1';
+        const evidence = r3 ? '../.build/candidate-r3' : r2 ? '../.build/candidate-r2' : '../.build/candidate-r1';
         const root = baseline ? '../.build/adaptive-ui/screenshots/baseline' : evidence + '/screenshots/' + stage;
         const out = root + '/' + info.project.name;
         mkdirSync(out, { recursive: true });
@@ -45,7 +46,18 @@ for (const [device, width, height] of layouts) {
           await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
           await expect(page.getByRole('heading', { name: marker, exact: true }).first()).toBeVisible();
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-          await expect(page.getByText('v' + version, { exact: true }).filter({ visible: true }).first()).toBeVisible();
+          if (r3) {
+            if (device === 'phone') {
+              await page.getByRole('button', { name: '管理员账户', exact: true }).click();
+              await page.getByRole('button', { name: '关于 SubtitleHub' }).click();
+            } else {
+              await page.getByRole('button', { name: /^版本详情/ }).click();
+            }
+            await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' })).toContainText(version);
+            await page.keyboard.press('Escape');
+          } else {
+            await expect(page.getByText('v' + version, { exact: true }).filter({ visible: true }).first()).toBeVisible();
+          }
           if (!baseline && key === 'search') {
             await expect(page.locator('[aria-label="媒体库统计"]')).toContainText(String(showcaseCount));
             await expect(page.locator('.media-folder-card')).toHaveCount(4);
@@ -65,6 +77,7 @@ for (const [device, width, height] of layouts) {
 
         async function capture(key: string) {
           await page.evaluate(async () => {
+            document.getElementById('main-content')?.scrollTo(0, 0);
             window.scrollTo(0, 0);
             await document.fonts.ready;
             const visibleImages = Array.from(document.images).filter(img => {

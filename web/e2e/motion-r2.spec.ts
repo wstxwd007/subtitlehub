@@ -2,15 +2,16 @@ import type { Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test } from './fixture';
 
+const r3Evidence = process.env.ADAPTIVE_R3_BUILD === '1';
 test.use({
   reducedMotion: 'no-preference',
   viewport: { width: 1440, height: 900 },
-  video: process.env.ADAPTIVE_R2_BUILD === '1' ? { mode: 'on', size: { width: 1440, height: 900 } } : 'off'
+  video: r3Evidence || process.env.ADAPTIVE_R2_BUILD === '1' ? { mode: 'on', size: { width: 1440, height: 900 } } : 'off'
 });
 
 test.beforeEach(async ({ page, fixture }) => {
   // Use the browser's rendering frames and timeline for CSS transition evidence.
-  await fixture({ nativeClock: true });
+  await fixture({ nativeClock: true, showcase: true, paginationTasks: true });
   await page.goto('/');
   await expect(page.locator('.sidebar-toggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('navigation', { name: '主要导航' })).toBeVisible();
@@ -23,12 +24,16 @@ function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid') {
     const nav = document.querySelector<HTMLElement>('#main-navigation')!;
     const main = document.querySelector<HTMLElement>('.workspace')!;
     const icon = nav.querySelector<HTMLElement>('.nav-icon')!;
+    const logo = document.querySelector<HTMLElement>('.app-brand .brand-mark')!;
+    const controls = document.querySelector<HTMLElement>('.workspace-controls')!;
     const label = nav.querySelector<HTMLElement>('.nav-label')!;
     const read = (ms = 0) => ({
       ms,
       rail: nav.getBoundingClientRect().width,
       workspaceLeft: main.getBoundingClientRect().left,
       iconLeft: icon.getBoundingClientRect().left,
+      logoLeft: logo.getBoundingClientRect().left,
+      controlsRight: controls.getBoundingClientRect().right,
       labelOpacity: Number(getComputedStyle(label).opacity),
       expanded: button.getAttribute('aria-expanded') === 'true'
     });
@@ -61,9 +66,9 @@ function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid') {
     }
 
     function sampleTransition() {
-      const { duration } = cssTransition(nav, 'width');
-      // Seek the rail, the workspace padding and the label on the same timeline.
-      const animations = [...nav.getAnimations(), ...shell.getAnimations(), ...label.getAnimations()];
+      const { duration } = cssTransition(shell, 'grid-template-columns');
+      // Seek the shared rail/workspace grid and the label on the same timeline.
+      const animations = [...shell.getAnimations(), ...label.getAnimations()];
       for (const animation of animations) animation.pause();
       const frames = [0.1, 0.25, 0.4].map(fraction => {
         const elapsed = duration * fraction;
@@ -75,13 +80,13 @@ function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid') {
 
     if (mode === 'natural') {
       async function record(target: number) {
-        await Promise.all([...nav.getAnimations(), ...label.getAnimations()].map(animation => animation.finished));
+        await Promise.all([...shell.getAnimations(), ...label.getAnimations()].map(animation => animation.finished));
         // Establish the initial painted state, then send the click on a new frame.
         await nextFrame();
         await nextFrame();
         const before = read();
         await click();
-        const width = cssTransition(nav, 'width');
+        const width = cssTransition(shell, 'grid-template-columns');
         const opacity = cssTransition(label, 'opacity');
         if (width.duration !== 260 || opacity.duration !== 150) {
           throw new Error('Unexpected natural transition duration');
@@ -118,6 +123,8 @@ function expectLayout(frames: RailFrame[]) {
   }
   expect(Math.max(...frames.map(frame => Math.abs(frame.rail - frame.workspaceLeft)))).toBeLessThan(2);
   expect(Math.max(...frames.map(frame => Math.abs(frame.iconLeft - frames[0].iconLeft)))).toBeLessThan(1);
+  expect(Math.max(...frames.map(frame => Math.abs(frame.logoLeft - frames[0].logoLeft)))).toBeLessThan(1);
+  expect(Math.max(...frames.map(frame => Math.abs(frame.controlsRight - frames[0].controlsRight)))).toBeLessThan(1);
 }
 
 function expectSettled(frame: RailFrame, expanded: boolean) {
@@ -128,7 +135,26 @@ function expectSettled(frame: RailFrame, expanded: boolean) {
 
 test('R2 rail naturally collapses and expands in sync with the workspace', async ({ page }, info) => {
   const [collapse, expand] = await exerciseRail(page, 'natural');
-  if (process.env.ADAPTIVE_R2_BUILD === '1') {
+  if (r3Evidence) {
+    const workloads = [];
+    const nav = page.getByRole('navigation', { name: '主要导航' });
+    for (const title of ['字幕搜索', '任务记录']) {
+      await nav.getByRole('button', { name: title, exact: true }).click();
+      if (title === '字幕搜索') {
+        await page.getByRole('button', { name: '全部媒体', exact: true }).click();
+        await expect(page.locator('.media-poster img').first()).toBeVisible();
+      } else {
+        await expect(page.locator('#task-records .adaptive-record-row')).toHaveCount(20);
+      }
+      const count = await page.locator('.content').evaluate(el => el.querySelectorAll('*').length);
+      const series = await exerciseRail(page, 'natural');
+      series.forEach(expectLayout);
+      workloads.push({ title, elements: count, frames: series });
+    }
+    const out = '../.build/candidate-r3/motion';
+    mkdirSync(out, { recursive: true });
+    writeFileSync(out + '/' + info.project.name + '-rail-frames.json', JSON.stringify({ collapse, expand, workloads }, null, 2) + '\n');
+  } else if (process.env.ADAPTIVE_R2_BUILD === '1') {
     const out = '../.build/candidate-r2/motion';
     mkdirSync(out, { recursive: true });
     writeFileSync(out + '/' + info.project.name + '-rail-frames.json', JSON.stringify({ collapse, expand }, null, 2) + '\n');
@@ -170,14 +196,15 @@ test('R2 rapid sidebar clicks settle, including with reduced motion', async ({ p
 
   const toggle = page.locator('.sidebar-toggle');
   const rail = page.locator('#main-navigation');
+  const shell = page.locator('.app-shell');
   await page.setViewportSize({ width: 834, height: 1194 });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(rail).toHaveCSS('transition-duration', '0s');
+  await expect(shell).toHaveCSS('transition-duration', '0s');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(rail).toHaveCSS('width', '208px');
-  await expect(rail).toHaveCSS('transition-duration', '0s');
+  await expect(shell).toHaveCSS('transition-duration', '0s');
   await expect(page.locator('.workspace')).toHaveJSProperty('offsetLeft', 208);
   await expect(rail.locator('.nav-label').first()).toHaveCSS('opacity', '1');
 });

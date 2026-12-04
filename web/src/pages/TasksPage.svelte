@@ -3,7 +3,8 @@
   import PageHeader from '../components/PageHeader.svelte';
   import AdaptiveList from '../components/AdaptiveList.svelte';
   import AdaptivePagination from '../components/AdaptivePagination.svelte';
-  import type { PageSize } from '../pagination';
+  import { clampPage, parsePageSize, type PageSize } from '../pagination';
+  import { readStorageValue, safeLocalStorage, writeStorageValue } from '../sidebar-state';
   import { formatTime } from '../presentation';
   import { matchEvidenceChips } from '../match-evidence';
   import { releaseFitStatusLabel } from '../search-results';
@@ -49,6 +50,28 @@
   ];
 
   let taskHeading: HTMLHeadingElement;
+  let downloadHeading: HTMLHeadingElement;
+  const downloadStorage = safeLocalStorage(typeof window === 'undefined' ? null : window);
+  const downloadPageKey = 'subtitlehub-download-page-size';
+  let downloadPage = 1;
+  let downloadPageSize = parsePageSize(readStorageValue(downloadStorage, downloadPageKey));
+  $: orderedDownloads = [...downloads].sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
+  $: downloadPage = clampPage(downloadPage, orderedDownloads.length, downloadPageSize);
+  $: visibleDownloads = orderedDownloads.slice((downloadPage - 1) * downloadPageSize, downloadPage * downloadPageSize);
+
+  function setDownloadPageSize(size: PageSize) {
+    downloadPageSize = size;
+    downloadPage = 1;
+    writeStorageValue(downloadStorage, downloadPageKey, String(size));
+  }
+
+  async function goToDownloadPage(page: number) {
+    if (page === downloadPage) return;
+    downloadPage = page;
+    await tick();
+    downloadHeading.scrollIntoView({ block: 'start' });
+    downloadHeading.focus({ preventScroll: true });
+  }
   async function goToTaskPage(page: number) {
     if (page === taskPage) return;
     onPage(page);
@@ -136,7 +159,7 @@
         </section>
 
 		<section class="panel" id="download-records" class:record-focus={recordFocus === 'downloads'}>
-          <div class="panel-heading"><h2>下载记录</h2><span class="count-badge">{downloads.length} 条记录</span></div>
+          <div class="panel-heading"><h2 tabindex="-1" bind:this={downloadHeading}>下载记录</h2><span class="count-badge">{downloads.length} 条记录</span></div>
           {#if downloadsError}
             <div class="inline-error"><span>{downloadsError}</span><button on:click={onLoadDownloads}>重试</button></div>
           {/if}
@@ -145,7 +168,7 @@
           {:else if downloadsError && !downloadsLoaded}
             <div class="empty-state"><b>下载记录暂时不可用</b><span>其他页面仍可正常使用。</span></div>
           {:else if downloads.length}
-            <AdaptiveList items={downloads} selected={selectedDownload} onSelect={onDownloadSelect} label="下载记录" entity="download" {onRenderError} columns={['状态', '字幕', '来源', '时间']}>
+            <AdaptiveList items={visibleDownloads} selected={selectedDownload} onSelect={onDownloadSelect} label="下载记录" entity="download" {onRenderError} columns={['状态', '字幕', '来源', '时间']}>
               {#snippet row(record)}
                 <span class="status-label {record.deleted_at ? 'failed' : 'success'}">{record.deleted_at ? '字幕已删除' : record.saved_path ? '已保存' : '已返回客户端'}</span>
                 <span class="record-row-title"><strong>{record.name || '字幕文件'}</strong><small>{record.match_grade ? record.match_grade.toUpperCase() : record.score ? '历史评分 ' + record.score : '匹配等级未知'}</small></span>
@@ -163,5 +186,9 @@
             </AdaptiveList>
           {:else}
             <div class="empty-state"><b>暂无下载记录</b><span>字幕成功下载后会记录来源和保存位置；仅刷新目录不会生成下载记录。</span></div>
+          {/if}
+          {#if downloadsLoaded && downloads.length}
+            <AdaptivePagination label="下载记录分页" page={downloadPage} size={downloadPageSize} total={downloads.length}
+              onPage={goToDownloadPage} onSize={setDownloadPageSize} />
           {/if}
         </section>

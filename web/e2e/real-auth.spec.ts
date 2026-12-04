@@ -49,6 +49,14 @@ test('isolated Go server bootstrap, login and real password session revocation',
     await password.fill(fixtureNewPassword);
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await expect(navigation).toBeVisible();
+    const missingCSRF = await page.request.post(new URL('/api/auth/logout', origin).href, {
+      headers: { Origin: origin.origin }
+    });
+    expect(missingCSRF.status()).toBe(403);
+    await page.getByRole('button', { name: '管理员账户', exact: true }).click();
+    await page.getByRole('dialog', { name: '管理员账户' }).getByRole('button', { name: '退出登录' }).click();
+    await expect(password).toBeVisible();
+    expect((await page.request.get(new URL('/api/admin/config', origin).href)).status()).toBe(401);
     expect(foreign).toEqual([]);
   } finally {
     await other.close();

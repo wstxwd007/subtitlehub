@@ -1,6 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { expect, test } from './fixture';
+import { chooseTheme } from './shell-controls';
 
 const shellPages = ['运行概览', '字幕搜索', '任务记录', '服务设置'] as const;
 
@@ -18,7 +19,7 @@ async function capture(page: Page, info: TestInfo, frame: string, resetScroll = 
   const path = '../.build/candidate-r2/screenshots/r2-details/' + info.project.name;
   mkdirSync(path, { recursive: true });
   await page.evaluate(async top => {
-    if (top) window.scrollTo(0, 0);
+    if (top) document.getElementById('main-content')?.scrollTo(0, 0);
     await document.fonts.ready;
   }, resetScroll);
   await page.screenshot({ path: path + '/' + frame + '.png', animations: 'disabled', caret: 'hide', scale: 'css' });
@@ -65,7 +66,7 @@ test('R2 rail preference, reduced motion and space recovery on all four pages', 
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.setViewportSize({ width: 1180, height: 820 });
   await expect(rail).toHaveCSS('width', '64px');
-  await page.getByRole('button', { name: /切换主题/ }).click();
+  await chooseTheme(page, '浅色');
   await expect(rail).toHaveCSS('width', '64px');
   await page.setViewportSize({ width: 430, height: 932 });
   await expect(toggle).toBeHidden();
@@ -113,7 +114,7 @@ test('R2 task pagination filters before slicing, preserves scope counts and clam
   await range('显示 281–287 条 · 筛选结果 287 条');
   await capture(page, info, 'tasks-failed-last-page');
   await page.locator('.sidebar-toggle').click();
-  await page.getByRole('button', { name: /切换主题/ }).click();
+  await chooseTheme(page, '深色');
   await page.setViewportSize({ width: 390, height: 844 });
   await range('显示 281–287 条 · 筛选结果 287 条');
   await noOverflow(page);
@@ -185,7 +186,7 @@ test.describe('R2 settings on a touch-capable screen', () => {
     await account.tap();
     await expect(page.getByRole('button', { name: '修改密码' })).toBeVisible();
     await expect(page.getByRole('button', { name: '保存配置' })).toBeHidden();
-    await page.getByRole('button', { name: /切换主题/ }).tap();
+    await chooseTheme(page, '浅色');
     await toggle.tap();
     await page.setViewportSize({ width: 390, height: 844 });
     await scan.tap();

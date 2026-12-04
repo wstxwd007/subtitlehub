@@ -1,13 +1,15 @@
 :root {
+  --ui-density: 1;
+  font-size: calc(100% * var(--ui-scale, 1));
   --brand: #2563eb;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-6: 24px;
-  --space-8: 32px;
-  --radius: 12px;
-  --touch-target: 44px;
+  --space-1: calc(.25rem * var(--ui-density));
+  --space-2: calc(.5rem * var(--ui-density));
+  --space-3: calc(.75rem * var(--ui-density));
+  --space-4: calc(1rem * var(--ui-density));
+  --space-6: calc(1.5rem * var(--ui-density));
+  --space-8: calc(2rem * var(--ui-density));
+  --radius: .75rem;
+  --touch-target: max(44px, 2.75rem);
   --font-caption: 0.8125rem;
   --font-body: 0.875rem;
   --font-section: 1.125rem;
@@ -20,6 +22,9 @@
   --motion-control: 120ms;
   --motion-theme: 180ms;
 }
+
+:root[data-density="compact"] { --ui-density: .8; }
+:root[data-density="comfortable"] { --ui-density: 1.2; }
 
 @media (prefers-reduced-motion: reduce) {
   :root {

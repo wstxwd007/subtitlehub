@@ -72,7 +72,7 @@ jobs:
         working-directory: web
         run: |
           npx playwright install --with-deps chromium webkit firefox
-          npm run test:e2e -- adaptive.spec.ts
+          npm run test:e2e -- adaptive.spec.ts candidate-r2.spec.ts motion-r2.spec.ts candidate-r3.spec.ts
 
       - name: Verify backend
         env:

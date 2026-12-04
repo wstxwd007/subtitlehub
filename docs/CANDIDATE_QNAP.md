@@ -4,7 +4,7 @@
 
 ## 取得 Candidate
 
-在 GitHub Actions 中打开 **Candidate Verification**，选择待验收的候选分支，例如 `feat/v0.2.27-candidate-r2`，并输入完整提交 SHA。只有 AMD64、ARM64 构建、两份 Trivy 扫描和各自烟测均通过，工作流才会上传一个保留 1 天的 Artifact，内含两个 Docker 归档和 SHA256SUMS。
+在 GitHub Actions 中打开 **Candidate Verification**，选择待验收的候选分支，例如 `feat/v0.2.27-candidate-r3`，并输入完整提交 SHA。只有 AMD64、ARM64 构建、两份 Trivy 扫描和各自烟测均通过，工作流才会上传一个保留 1 天的 Artifact，内含两个 Docker 归档和 SHA256SUMS。
 
 下载 Artifact 并校验：
 

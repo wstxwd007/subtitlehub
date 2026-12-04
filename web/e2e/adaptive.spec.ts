@@ -1,6 +1,7 @@
 import { chromium, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, fixtureNewPassword, fixturePassword, install, showcaseCount, showcaseTitle, test } from './fixture';
+import { chooseTheme, openViewPreferences } from './shell-controls';
 
 async function nav(page: Page, label: string) {
   await page.getByRole('navigation', { name: '主要导航' }).getByRole('button', { name: label, exact: true }).click();
@@ -10,7 +11,10 @@ async function category(page: Page, label: string) {
   await page.getByRole('tablist', { name: '设置分类' }).getByRole('tab', { name: label, exact: true }).click();
 }
 async function noOverflow(page: Page) {
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await expect.poll(() => page.evaluate(() => {
+    const scroll = document.getElementById('main-content')!;
+    return Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, scroll.scrollWidth - scroll.clientWidth);
+  })).toBeLessThanOrEqual(1);
   const outside = await page.getByRole('navigation', { name: '主要导航' }).getByRole('button').evaluateAll(buttons =>
     buttons.filter(button => {
       const rect = button.getBoundingClientRect();
@@ -24,7 +28,7 @@ test('four pages at window boundaries, foldable width and split screen', async (
   await page.goto('/');
   for (const label of ['运行概览', '字幕搜索', '任务记录', '服务设置']) {
     if (label !== '运行概览') await nav(page, label);
-    for (const [width, height] of [[280, 715], [320, 640], [390, 844], [430, 932], [599, 900], [600, 900], [719, 995], [768, 1024], [834, 1194], [839, 900], [840, 900], [1024, 768], [1180, 820], [1199, 900], [1200, 900], [1280, 800], [1440, 900], [1600, 900], [1920, 1000]]) {
+    for (const [width, height] of [[280, 715], [320, 640], [390, 844], [430, 932], [599, 900], [600, 900], [719, 995], [720, 900], [768, 1024], [834, 1194], [839, 900], [840, 900], [1024, 768], [1180, 820], [1199, 900], [1200, 900], [1280, 800], [1440, 900], [1600, 900], [1920, 1000]]) {
       await page.setViewportSize({ width, height });
       await noOverflow(page);
       const box = await page.getByRole('navigation', { name: '主要导航' }).boundingBox();
@@ -50,11 +54,11 @@ test('system/light/dark, full version warning, and persisted sidebar preference'
   const theme = page.getByRole('button', { name: /切换主题/ });
   await expect(theme).toHaveCount(1);
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
-  await theme.click();
+  await chooseTheme(page, '浅色');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await theme.click();
+  await chooseTheme(page, '深色');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await theme.click();
+  await chooseTheme(page, '跟随系统');
   await expect(page.locator('html')).not.toHaveAttribute('data-theme');
   await page.getByRole('button', { name: '折叠侧栏' }).click();
   await expect(page.getByRole('button', { name: '展开侧栏' })).toBeVisible();
@@ -66,9 +70,18 @@ test('system/light/dark, full version warning, and persisted sidebar preference'
   await expect(page.locator('.app-brand')).toHaveCount(1);
 });
 
-test('keyboard focus and touch-sized login action', async ({ browser, baseURL }) => {
-  const touch = await browser.newContext({ baseURL, hasTouch: true, viewport: { width: 390, height: 844 } });
-  const page = await touch.newPage();
+for (const hasTouch of [false, true]) {
+test(hasTouch ? 'touch-sized login action and public requests' : 'login keyboard focus moves by real Tab and public requests', async ({ browser, baseURL }, info) => {
+  const context = await browser.newContext({ baseURL, hasTouch, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const events: { type: string; target: string; ready: string }[] = [];
+    Object.assign(window, { loginFocusEvents: events });
+    for (const type of ['focusin', 'focusout']) document.addEventListener(type, event => {
+      const target = event.target as HTMLElement;
+      events.push({ type, target: target.id || target.tagName, ready: document.readyState });
+    });
+  });
   // Check the actual login shell with the public status route only.
   const unregistered: string[] = [];
   await page.route('**/*', route => {
@@ -84,18 +97,27 @@ test('keyboard focus and touch-sized login action', async ({ browser, baseURL })
     await page.goto('/');
     const field = page.getByRole('textbox', { name: '管理员密码' }).or(page.locator('#admin-password'));
     await expect(field).toBeVisible();
+    if (hasTouch) await field.tap();
+    else await expect(field).toBeFocused();
     await field.fill(fixturePassword);
-    await field.focus();
-    await page.keyboard.press('Tab');
     const login = page.getByRole('button', { name: '登录', exact: true });
-    await expect(login).toBeFocused();
-    expect(await login.evaluate(button => getComputedStyle(button).outlineStyle)).not.toBe('none');
+    if (!hasTouch) {
+      await page.keyboard.press('Tab');
+      await expect(login).toBeFocused();
+      expect(await login.evaluate(button => getComputedStyle(button).outlineStyle)).not.toBe('none');
+    }
     expect((await login.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(unregistered).toEqual([]);
   } finally {
-    await touch.close();
+    const details = await page.evaluate(() => ({
+      coarse: matchMedia('(pointer: coarse)').matches, active: document.activeElement?.id || document.activeElement?.tagName,
+      events: (window as unknown as { loginFocusEvents: unknown }).loginFocusEvents
+    }));
+    await info.attach('login-focus', { body: JSON.stringify(details), contentType: 'application/json' });
+    await context.close();
   }
 });
+}
 
 test('overview failure drill-down, counts, long task details and rotation', async ({ page, fixture }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -333,6 +355,14 @@ test('Chromium desktop browser zoom at 200% reflows every page', async ({ baseUR
       if (title !== '运行概览') await nav(page, title);
       await noOverflow(page);
     }
+    const preferences = await openViewPreferences(page);
+    await preferences.getByLabel('应用内缩放').selectOption('150');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+    for (const title of ['运行概览', '字幕搜索', '任务记录', '服务设置']) {
+      await nav(page, title);
+      await noOverflow(page);
+    }
     expect(unexpected).toEqual([]);
     const path = info.outputPath('desktop-200-percent.png');
     await page.screenshot({ path, animations: 'disabled' });
@@ -346,9 +376,8 @@ test('visible shell and key text colors meet contrast targets in both themes', a
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixture();
   await page.goto('/');
-  const theme = page.getByRole('button', { name: /切换主题/ });
   for (const colorScheme of ['light', 'dark']) {
-    await theme.click();
+    await chooseTheme(page, colorScheme === 'light' ? '浅色' : '深色');
     await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
     const colors = await page.evaluate(() => {
       const styles = getComputedStyle(document.documentElement);
@@ -359,7 +388,7 @@ test('visible shell and key text colors meet contrast targets in both themes', a
         pairs: [['text', 'bg'], ['muted', 'panel'], ['primary', 'primary-soft'], ['green', 'green-soft'],
           ['red', 'red-soft'], ['amber', 'amber-soft']].map(([fg, bg]) => [color(fg), color(bg)])
           .concat([['#fff', color('service-start')], ['#eaf1ff', color('service-end')]]),
-        overlap: brand.right > collapse.left && brand.left < collapse.right
+        brandAboveToggle: brand.bottom <= collapse.top
       };
     });
     function luminosity(hex: string) {
@@ -375,7 +404,7 @@ test('visible shell and key text colors meet contrast targets in both themes', a
       const second = luminosity(background);
       expect((Math.max(first, second) + .05) / (Math.min(first, second) + .05), foreground + ' on ' + background).toBeGreaterThanOrEqual(4.5);
     }
-    expect(colors.overlap).toBe(false);
+    expect(colors.brandAboveToggle).toBe(true);
   }
 });
 

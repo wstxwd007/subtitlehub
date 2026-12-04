@@ -35,6 +35,8 @@
   } from './task-records';
   import { clampPage, parsePageSize, type PageSize } from './pagination';
   import { dialogFade } from './motion';
+  import { applyViewPreferences, readViewPreferences, VIEW_PREFERENCES_KEY, writeViewPreferences, type ViewPreferences } from './display-preferences';
+  import { currentShellAlerts, serviceStatus } from './shell-status';
   import SubtitleManager from './SubtitleManager.svelte';
   import RenderBoundary from './RenderBoundary.svelte';
   import AuthGate from './AuthGate.svelte';
@@ -53,7 +55,6 @@
 
   type SettingsCategory = 'providers' | 'scan' | 'account';
   type Section = 'overview' | 'search' | 'tasks' | 'settings';
-  type Theme = 'system' | 'light' | 'dark';
 
   type Settings = {
     media_roots: string[];
@@ -306,8 +307,9 @@
 	})();
 
   let section: Section = 'overview';
-  let theme: Theme = 'system';
   const browserStorage = () => safeLocalStorage(typeof window !== 'undefined' ? window : null);
+  let preferences = readViewPreferences(browserStorage());
+  if (typeof document !== 'undefined') applyViewPreferences(document.documentElement, preferences);
   let settingsCategory: SettingsCategory = 'providers';
   let selectedTask = '';
   const taskPageSizeKey = 'subtitlehub-task-page-size';
@@ -325,6 +327,13 @@
   let authenticated = false;
   let authError = '';
   let csrfToken = '';
+  let sessionGeneration = 0;
+  const pendingRequests = new Set<AbortController>();
+  let overviewRequest: Promise<void> | null = null;
+  let overviewCheckedAt: number | null = null;
+  let overviewExpired = false;
+  let savedConfigSnapshot = '';
+  let loggingOut = false;
   let passwordChangeOpen = false;
   $: if (section !== 'settings' || !authenticated) passwordChangeOpen = false;
   let overviewLoading = true;
@@ -421,6 +430,8 @@
 	let overviewPollingStopped = false;
 
   $: pageTitle = navigation.find((item) => item.id === section)?.label ?? 'SubtitleHub';
+  $: globalStatus = serviceStatus(overviewLoading, overviewCheckedAt, overviewError, scanning, overviewExpired);
+  $: globalAlerts = currentShellAlerts(overview?.provider_status ?? [], Boolean(mediaLibrary?.refresh?.error));
   $: shortVersion = `v${(overview?.version || frontendVersion).replace(/\.[0-9a-f]{40}$/i, '')}`;
 
 	$: versionMismatch = Boolean(overview && (
@@ -478,26 +489,60 @@
 	);
 
   onMount(() => {
-    theme = (readStorageValue(browserStorage(), 'subtitlehub-theme') as Theme) || 'system';
-    applyTheme();
 	overviewPollingStopped = false;
 	mediaRefreshPollingStopped = false;
+	document.addEventListener('visibilitychange', handleVisibility);
+	window.addEventListener('storage', syncPreferences);
 	void initializeAuthentication();
 	return () => {
-
+		document.removeEventListener('visibilitychange', handleVisibility);
+		window.removeEventListener('storage', syncPreferences);
 		overviewPollingStopped = true;
 		mediaRefreshPollingStopped = true;
+		sessionGeneration++;
+		for (const request of pendingRequests) request.abort();
 		if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
 		if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
 		if (recentlyUpdatedTimer) window.clearTimeout(recentlyUpdatedTimer);
 	};
   });
 
+  function updatePreferences(value: ViewPreferences) {
+    preferences = value;
+    applyViewPreferences(document.documentElement, value);
+    writeViewPreferences(browserStorage(), value);
+  }
+
+  function syncPreferences(event: StorageEvent) {
+    if (event.key !== VIEW_PREFERENCES_KEY && event.key !== null) return;
+    preferences = readViewPreferences(browserStorage());
+    applyViewPreferences(document.documentElement, preferences);
+  }
+
+  function handleVisibility() {
+    if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+    if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
+    overviewPollTimer = undefined;
+    mediaRefreshPollTimer = undefined;
+    if (document.hidden || !authenticated) return;
+    overviewExpired = overviewCheckedAt !== null && Date.now() - overviewCheckedAt >= 45_000;
+    resumeOverview();
+    if (mediaLibrary?.refreshing || mediaRefreshPollFailures) scheduleMediaRefreshPoll(0);
+  }
+
+  function resumeOverview() {
+    const generation = sessionGeneration;
+    void refreshOverview().finally(() => {
+      if (generation === sessionGeneration) scheduleOverviewPoll();
+    });
+  }
 
   async function initializeAuthentication() {
+    const generation = sessionGeneration;
     try {
       const response = await fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' });
       const payload = await response.json();
+      if (generation !== sessionGeneration) return;
       if (!response.ok || payload.ok === false) throw new Error(payload.error || '无法读取认证状态');
       authInitialized = Boolean(payload.data?.initialized);
       authSetupAvailable = payload.data?.setup_available === true;
@@ -505,32 +550,37 @@
       csrfToken = typeof payload.data?.csrf_token === 'string' ? payload.data.csrf_token : '';
       authError = '';
     } catch (error) {
+      if (generation !== sessionGeneration) return;
       authError = error instanceof Error ? error.message : '认证服务不可用';
     } finally {
-      authReady = true;
+      if (generation === sessionGeneration) authReady = true;
     }
-    if (authenticated) void refreshOverview().finally(() => scheduleOverviewPoll());
+    if (authenticated) resumeOverview();
   }
 
   function handleAuthenticated(token: string) {
+    sessionGeneration++;
     overviewPollingStopped = false;
+    mediaRefreshPollingStopped = false;
     csrfToken = token;
     authenticated = true;
     authInitialized = true;
     authError = '';
-    void refreshOverview().finally(() => scheduleOverviewPoll());
+    resumeOverview();
   }
 
   async function logoutAdmin() {
+    if (!authenticated || loggingOut) return;
+    if ((hasUnsavedConfig() || Object.values(credentialDrafts).some(value => value.trim())) &&
+      !window.confirm('有未保存的设置或凭据草稿。退出登录会清除草稿，继续退出吗？')) return;
+    loggingOut = true;
     try {
-      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrfToken } });
+      await api('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      endSession();
+    } catch (error) {
+      if (authenticated) notify(messageOf(error), 'error');
     } finally {
-      overviewPollingStopped = true;
-      authenticated = false;
-      csrfToken = '';
-      overview = null;
-      overviewError = '';
-      if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+      loggingOut = false;
     }
   }
 
@@ -539,20 +589,77 @@
   }
 
   function passwordChanged() {
+    endSession();
+  }
+
+  function endSession() {
+    sessionGeneration++;
+    for (const request of pendingRequests) request.abort();
+    overviewRequest = null;
     passwordChangeOpen = false;
     overviewPollingStopped = true;
+    mediaRefreshPollingStopped = true;
     if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+    if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
+    if (recentlyUpdatedTimer) window.clearTimeout(recentlyUpdatedTimer);
+    overviewPollTimer = mediaRefreshPollTimer = undefined;
     authenticated = false;
     csrfToken = '';
     overview = null;
+    overviewCheckedAt = null;
+    overviewExpired = false;
+    overviewLoading = true;
     overviewError = '';
+    config = null;
+    configError = '';
+    savedConfigSnapshot = '';
+    savedCredentialEndpoints = Object.create(null);
+    providerCredentialStatuses = [];
+    credentialDrafts = {};
+    mediaRootsText = manualOnlyDirectoriesText = preferredLanguagesText = preferredFormatsText = '';
+    mediaLibrary = null;
+    mediaLoading = mediaLoaded = mediaRefreshPolling = false;
+    mediaFolderPath = mediaFilter = mediaError = '';
+    mediaPage = 1;
+    mediaNavID = recentlyUpdatedMediaPath = '';
+    mediaBusy = {};
+    mediaActionErrors = {};
+    manualTarget = manualReturnState = uploadReturnState = null;
+    searchQuery = searchError = '';
+    searchSeason = searchEpisode = undefined;
+    searchRequestSequence++;
+    searching = searchCompleted = false;
+    searchState = 'idle';
+    searchMode = 'library';
+    scanning = false;
+    searchResults = [];
+    providerErrors = {};
+    providerNames = {};
+    tasks = [];
+    downloads = [];
+    tasksLoaded = downloadsLoaded = false;
+    taskPage = 1;
+    selectedTask = selectedDownload = '';
+    folderPickerOpen = uploadOpen = subtitleManagerOpen = false;
+    folderPickerListing = null;
+    folderPickerSelected = [];
+    uploadTarget = null;
+    uploadFiles = [];
+    uploadResult = null;
+    subtitleManagerPaths = [];
+    toast = '';
+    section = 'overview';
+    settingsCategory = 'providers';
   }
 
 	function scheduleOverviewPoll(delay = scanning ? 2000 : 15000) {
-		if (overviewPollingStopped) return;
+		if (overviewPollingStopped || !authenticated || document.hidden) return;
 		if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+		const generation = sessionGeneration;
 		overviewPollTimer = window.setTimeout(async () => {
+			overviewPollTimer = undefined;
 			await refreshOverview();
+			if (!authenticated || document.hidden || generation !== sessionGeneration) return;
 			if (section === 'tasks') {
 				void loadTasks();
 				void loadDownloads();
@@ -562,7 +669,10 @@
 	}
 
   async function api<T>(url: string, options: RequestInit = {}, timeoutMs = 8000): Promise<T> {
+    const generation = sessionGeneration;
     const controller = new AbortController();
+    if (!authenticated) throw new Error('登录会话已结束');
+    pendingRequests.add(controller);
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
 	  const headers = new Headers(options.headers || {});
@@ -575,6 +685,8 @@
 		headers
       });
       const payload = await response.json().catch(() => ({ ok: false, error: '服务返回了无效响应' }));
+      if (generation !== sessionGeneration) throw new Error('登录会话已结束');
+      if (response.status === 401) endSession();
       if (!response.ok || payload.ok === false) {
         throw new Error(payload.error || '请求失败（HTTP ' + response.status + '）');
       }
@@ -585,6 +697,7 @@
       }
       throw error;
     } finally {
+      pendingRequests.delete(controller);
       window.clearTimeout(timeout);
     }
   }
@@ -597,19 +710,29 @@
     }).catch(() => undefined);
   }
 
-  async function refreshOverview() {
+  function refreshOverview(): Promise<void> {
+    if (!authenticated) return Promise.resolve();
+    if (overviewRequest) return overviewRequest;
+    const generation = sessionGeneration;
     overviewLoading = !overview;
-    try {
+    overviewRequest = (async () => { try {
       const payload = await api<unknown>('/api/admin/overview');
+      if (generation !== sessionGeneration) return;
       overview = normalizeOverviewResponse<ProviderStatus, Task>(payload);
       overview.recent_tasks = normalizeTaskRecords<Task>(overview.recent_tasks);
       overviewError = '';
+      overviewCheckedAt = Date.now();
+      overviewExpired = false;
       scanning = overview.scanning;
     } catch (error) {
-      overviewError = messageOf(error);
+      if (generation === sessionGeneration) overviewError = messageOf(error);
     } finally {
-      overviewLoading = false;
-    }
+      if (generation === sessionGeneration) {
+        overviewLoading = false;
+        overviewRequest = null;
+      }
+    } })();
+    return overviewRequest;
   }
 
   function normalizeConfigCollections(value: Config): Config {
@@ -779,6 +902,7 @@
       manualOnlyDirectoriesText = (config.settings.manual_only_directories || []).join('\n');
       preferredLanguagesText = config.settings.preferred_languages.join(', ');
       preferredFormatsText = config.settings.preferred_formats.join(', ');
+      savedConfigSnapshot = configSnapshot(config);
     } catch (error) {
       configError = messageOf(error);
     } finally {
@@ -857,16 +981,21 @@
 	}
 
 	function scheduleMediaRefreshPoll(delay = 1200) {
-		if (mediaRefreshPollingStopped) return;
+		if (mediaRefreshPollingStopped || !authenticated || document.hidden) return;
 		if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
-		mediaRefreshPollTimer = window.setTimeout(() => void pollMediaRefresh(), delay);
+		mediaRefreshPollTimer = window.setTimeout(() => {
+			mediaRefreshPollTimer = undefined;
+			void pollMediaRefresh();
+		}, delay);
 	}
 
 	async function pollMediaRefresh() {
-		if (mediaRefreshPollingStopped || mediaRefreshPolling) return;
+		if (mediaRefreshPollingStopped || mediaRefreshPolling || !authenticated || document.hidden) return;
+		const generation = sessionGeneration;
 		mediaRefreshPolling = true;
 		try {
 			const status = await api<MediaRefreshStatus>('/api/admin/media/refresh', {}, 10000);
+			if (generation !== sessionGeneration) return;
 			if (mediaLibrary) mediaLibrary = { ...mediaLibrary, refreshing: status.running, refresh: status };
 			if (status.running) {
 				mediaRefreshPollFailures = 0;
@@ -878,15 +1007,17 @@
 				return;
 			}
 			const loaded = await loadMedia(true);
+			if (generation !== sessionGeneration) return;
 			if (!loaded) throw new Error(mediaError || '媒体库刷新结果暂时不可用');
 			mediaRefreshPollFailures = 0;
 			if (status.phase === 'error') mediaError = status.error || '媒体目录刷新失败';
 		} catch (error) {
+			if (generation !== sessionGeneration) return;
 			mediaError = messageOf(error);
 			mediaRefreshPollFailures += 1;
 			scheduleMediaRefreshPoll(mediaRefreshRetryDelay(mediaRefreshPollFailures));
 		} finally {
-			mediaRefreshPolling = false;
+			if (generation === sessionGeneration) mediaRefreshPolling = false;
 		}
 	}
 
@@ -1209,6 +1340,28 @@
     }
   }
 
+  function configDraft(value: Config) {
+    return buildConfigUpdate({
+      ...value,
+      settings: {
+        ...value.settings,
+        media_roots: splitLines(mediaRootsText),
+        manual_only_directories: splitLines(manualOnlyDirectoriesText),
+        preferred_languages: splitValues(preferredLanguagesText),
+        preferred_formats: splitValues(preferredFormatsText)
+      }
+    });
+  }
+
+  function configSnapshot(value: Config) {
+    const { settings, providers } = configDraft(value);
+    return JSON.stringify({ settings, providers });
+  }
+
+  function hasUnsavedConfig() {
+    return Boolean(config && savedConfigSnapshot && configSnapshot(config) !== savedConfigSnapshot);
+  }
+
   async function saveConfig() {
     if (!config || saving || credentialSaving) return;
 	const invalidProviderName = (config.providers.custom || []).find((provider) => {
@@ -1220,12 +1373,8 @@
 		return;
 	}
     saving = true;
-    config.settings.media_roots = splitLines(mediaRootsText);
-    config.settings.manual_only_directories = splitLines(manualOnlyDirectoriesText);
-    config.settings.preferred_languages = splitValues(preferredLanguagesText);
-    config.settings.preferred_formats = splitValues(preferredFormatsText);
     try {
-      const configPayload = buildConfigUpdate(config);
+      const configPayload = configDraft(config);
       config = normalizeConfigCollections(await api<Config>('/api/admin/config', {
         method: 'PUT',
         body: JSON.stringify(configPayload)
@@ -1236,6 +1385,7 @@
       manualOnlyDirectoriesText = (config.settings.manual_only_directories || []).join('\n');
       preferredLanguagesText = config.settings.preferred_languages.join(', ');
       preferredFormatsText = config.settings.preferred_formats.join(', ');
+      savedConfigSnapshot = configSnapshot(config);
       notify('配置已保存并立即生效', 'success');
       await refreshOverview();
     } catch (error) {
@@ -1290,7 +1440,7 @@
     const changed = item.id !== section;
     setSection(item.id);
     if (changed) {
-      window.scrollTo(0, 0);
+      document.getElementById('main-content')?.scrollTo(0, 0);
       void tick().then(() => document.getElementById('main-content')?.focus({ preventScroll: true }));
     }
   }
@@ -1298,7 +1448,11 @@
   function openSettings(category: SettingsCategory) {
     settingsCategory = category;
     setSection('settings');
-    window.scrollTo(0, 0);
+    void tick().then(() => {
+      const content = document.getElementById('main-content');
+      content?.scrollTo(0, 0);
+      content?.focus({ preventScroll: true });
+    });
   }
 
   function setSection(next: Section) {
@@ -1341,22 +1495,11 @@
 		document.getElementById(recordFocus === 'downloads' ? 'download-records' : 'task-records')?.scrollIntoView({ block: 'start' });
 	}
 
-  function toggleTheme() {
-    theme = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
-    writeStorageValue(browserStorage(), 'subtitlehub-theme', theme);
-    applyTheme();
-  }
-
 	function reloadCurrentBundle() {
 		const url = new URL(window.location.href);
 		url.searchParams.set('_subtitlehub_reload', Date.now().toString());
 		window.location.replace(url.toString());
 	}
-
-  function applyTheme() {
-    if (theme === 'system') delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = theme;
-  }
 
   function splitLines(value: string) {
     return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
@@ -1765,9 +1908,6 @@
 		return providerNames[id] || (config ? configuredProviderRows(config).find((provider) => provider.id === id)?.name : '') || id;
 	}
 
-  function themeLabel() {
-    return theme === 'system' ? '跟随系统' : theme === 'light' ? '浅色' : '深色';
-  }
 </script>
 
 <svelte:head>
@@ -1848,16 +1988,19 @@
   </svg>
 {/snippet}
 
-<AppShell {navigation} {section} icon={navIcon} onSelect={selectSection} {versionLabel} {shortVersion} {versionMismatch} inert={!authenticated}>
-  {#snippet themeControl()}
-        <button class="icon-button" type="button" aria-label={'切换主题，当前：' + themeLabel()} title={'主题：' + themeLabel()} on:click={toggleTheme}>
-          <svg class="navigation-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            {#if theme === 'dark'}<path d="M20.5 14.5A8.7 8.7 0 0 1 9.5 3.5a9 9 0 1 0 11 11z"/>
-            {:else if theme === 'light'}<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>
-            {:else}<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>{/if}
-          </svg>
-        </button>
-  {/snippet}
+{#if authenticated}
+<AppShell {navigation} {section} icon={navIcon} onSelect={selectSection} {versionLabel} {shortVersion} {versionMismatch}
+  inert={false} {preferences} onPreferences={updatePreferences} controls={{
+    status: globalStatus,
+    checkedAt: overviewCheckedAt === null ? '' : formatTime(new Date(overviewCheckedAt).toISOString()),
+    alerts: globalAlerts,
+    diagnostics: { frontendVersion, frontendBundle, serverVersion: overview?.version, serverBundle: overview?.web_bundle },
+    onOverview: () => selectSection('overview'),
+    onNotice: target => target === 'providers' ? openSettings('providers') : selectSection('search'),
+    onAccount: () => openSettings('account'),
+    onPassword: () => { openSettings('account'); changeAdminPassword(); },
+    onLogout: logoutAdmin
+  }}>
   {#snippet notice()}
 	{#if versionMismatch && overview}
 	  <section class="version-mismatch" role="alert">
@@ -2632,6 +2775,7 @@
 	{/if}
   {/snippet}
 </AppShell>
+{/if}
 
 {#if !authReady || !authenticated}
   <AuthGate ready={authReady} initialized={authInitialized} setupAvailable={authSetupAvailable} error={authError} onAuthenticated={handleAuthenticated} onInitialized={() => { void initializeAuthentication(); }} />
