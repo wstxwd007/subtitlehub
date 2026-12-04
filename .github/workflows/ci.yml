@@ -68,6 +68,12 @@ jobs:
           npm test
           npm run build
 
+      - name: Verify adaptive frontend in real browsers
+        working-directory: web
+        run: |
+          npx playwright install --with-deps chromium webkit firefox
+          npm run test:e2e -- adaptive.spec.ts
+
       - name: Verify backend
         env:
           CGO_ENABLED: '1'

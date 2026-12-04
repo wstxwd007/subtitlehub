@@ -1,0 +1,16 @@
+:root {
+  --brand: #2563eb;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius: 12px;
+  --touch-target: 44px;
+  --font-caption: 0.8125rem;
+  --font-body: 0.875rem;
+  --font-section: 1.125rem;
+  --font-page: 1.625rem;
+  --font-number: clamp(1.75rem, 1.58rem + 0.4vw, 2rem);
+}
