@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test } from './fixture';
 
@@ -7,69 +8,176 @@ test.use({
   video: process.env.ADAPTIVE_R2_BUILD === '1' ? { mode: 'on', size: { width: 1440, height: 900 } } : 'off'
 });
 
-test('R2 rail moves continuously with workspace and reverses during rapid clicks', async ({ page, fixture }, info) => {
-  await fixture();
+test.beforeEach(async ({ page, fixture }) => {
+  // Use the browser's rendering frames and timeline for CSS transition evidence.
+  await fixture({ nativeClock: true });
   await page.goto('/');
-  const toggle = page.locator('.sidebar-toggle');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  const frames = await page.evaluate(async () => {
+  await expect(page.locator('.sidebar-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('navigation', { name: '主要导航' })).toBeVisible();
+});
+
+function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid') {
+  return page.evaluate(async mode => {
     const button = document.querySelector<HTMLButtonElement>('.sidebar-toggle')!;
+    const shell = document.querySelector<HTMLElement>('.app-shell')!;
     const nav = document.querySelector<HTMLElement>('#main-navigation')!;
     const main = document.querySelector<HTMLElement>('.workspace')!;
     const icon = nav.querySelector<HTMLElement>('.nav-icon')!;
     const label = nav.querySelector<HTMLElement>('.nav-label')!;
-    const read = (ms: number) => ({
+    const read = (ms = 0) => ({
       ms,
       rail: nav.getBoundingClientRect().width,
       workspaceLeft: main.getBoundingClientRect().left,
       iconLeft: icon.getBoundingClientRect().left,
-      labelOpacity: Number(getComputedStyle(label).opacity)
+      labelOpacity: Number(getComputedStyle(label).opacity),
+      expanded: button.getAttribute('aria-expanded') === 'true'
     });
-    async function record(target: number, reverse = false) {
-      await Promise.all(nav.getAnimations().map(animation => animation.finished.catch(() => {})));
-      const start = performance.now();
-      const data = [read(0)];
-      let phase = 0;
-      let reversalWidth = 0;
+
+    async function click() {
       button.click();
+      await Promise.resolve();
+      return read();
+    }
+
+    const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+
+    async function sample(target: number, data: ReturnType<typeof read>[]) {
+      const start = performance.now();
       while (performance.now() - start < 3000) {
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        await nextFrame();
         const frame = read(performance.now() - start);
         data.push(frame);
-        if (reverse && phase === 0 && frame.rail < 206 && frame.rail > 66) {
-          reversalWidth = frame.rail;
-          phase = 1;
-          button.click();
-        } else if (reverse && phase === 1 && frame.rail > reversalWidth + .5 && frame.rail < 207.5) {
-          phase = 2;
-          button.click();
-        }
-        if ((!reverse || phase === 2) && frame.rail === target && frame.labelOpacity === (target === 208 ? 1 : 0)) {
-          return data;
-        }
+        if (frame.rail === target && frame.labelOpacity === (target === 208 ? 1 : 0)) return data;
       }
-      throw new Error('Rail did not settle after the requested movement: ' + JSON.stringify({ target, phase, first: data.slice(0, 14), last: data.slice(-3) }));
+      throw new Error('Rail did not settle: ' + JSON.stringify({ target, last: data.slice(-3) }));
     }
-    return { collapse: await record(64), expand: await record(208), reverse: await record(64, true) };
-  });
+
+    function cssTransition(element: Element, property: string) {
+      const transition = element.getAnimations().find(animation =>
+        animation instanceof CSSTransition && animation.transitionProperty === property);
+      const duration = transition?.effect?.getComputedTiming().activeDuration;
+      if (!transition || !duration) throw new Error('Expected an active CSS transition for ' + property);
+      return { transition, duration };
+    }
+
+    function sampleTransition() {
+      const { duration } = cssTransition(nav, 'width');
+      // Seek the rail, the workspace padding and the label on the same timeline.
+      const animations = [...nav.getAnimations(), ...shell.getAnimations(), ...label.getAnimations()];
+      for (const animation of animations) animation.pause();
+      const frames = [0.1, 0.25, 0.4].map(fraction => {
+        const elapsed = duration * fraction;
+        for (const animation of animations) animation.currentTime = elapsed;
+        return read(elapsed);
+      });
+      return { frames, animations };
+    }
+
+    if (mode === 'natural') {
+      async function record(target: number) {
+        await Promise.all([...nav.getAnimations(), ...label.getAnimations()].map(animation => animation.finished));
+        // Establish the initial painted state, then send the click on a new frame.
+        await nextFrame();
+        await nextFrame();
+        const before = read();
+        await click();
+        const width = cssTransition(nav, 'width');
+        const opacity = cssTransition(label, 'opacity');
+        if (width.duration !== 260 || opacity.duration !== 150) {
+          throw new Error('Unexpected natural transition duration');
+        }
+        const frames = await sample(target, [before]);
+        await Promise.all([width.transition.finished, opacity.transition.finished]);
+        return frames;
+      }
+      return [await record(64), await record(208)];
+    }
+
+    if (mode === 'reverse') {
+      await click();
+      const outgoing = sampleTransition();
+      await click();
+      const returning = sampleTransition();
+      for (const animation of returning.animations) animation.play();
+      return [outgoing.frames, returning.frames, await sample(208, [])];
+    }
+
+    const clicks = [await click(), await click(), await click()];
+    return [await sample(64, clicks)];
+  }, mode);
+}
+
+type RailFrame = Awaited<ReturnType<typeof exerciseRail>>[number][number];
+
+function expectLayout(frames: RailFrame[]) {
+  for (const frame of frames) {
+    expect(frame.rail).toBeGreaterThanOrEqual(64);
+    expect(frame.rail).toBeLessThanOrEqual(208);
+    expect(frame.labelOpacity).toBeGreaterThanOrEqual(0);
+    expect(frame.labelOpacity).toBeLessThanOrEqual(1);
+  }
+  expect(Math.max(...frames.map(frame => Math.abs(frame.rail - frame.workspaceLeft)))).toBeLessThan(2);
+  expect(Math.max(...frames.map(frame => Math.abs(frame.iconLeft - frames[0].iconLeft)))).toBeLessThan(1);
+}
+
+function expectSettled(frame: RailFrame, expanded: boolean) {
+  expect(frame.rail).toBe(expanded ? 208 : 64);
+  expect(frame.labelOpacity).toBe(expanded ? 1 : 0);
+  expect(frame.expanded).toBe(expanded);
+}
+
+test('R2 rail naturally collapses and expands in sync with the workspace', async ({ page }, info) => {
+  const [collapse, expand] = await exerciseRail(page, 'natural');
   if (process.env.ADAPTIVE_R2_BUILD === '1') {
     const out = '../.build/candidate-r2/motion';
     mkdirSync(out, { recursive: true });
-    writeFileSync(out + '/' + info.project.name + '-rail-frames.json', JSON.stringify(frames, null, 2) + '\n');
+    writeFileSync(out + '/' + info.project.name + '-rail-frames.json', JSON.stringify({ collapse, expand }, null, 2) + '\n');
   }
-  expect(frames.collapse[0].rail).toBe(208);
-  expect(frames.collapse.at(-1)!.rail).toBe(64);
-  expect(frames.expand.at(-1)!.rail).toBe(208);
-  expect(frames.reverse.at(-1)!.rail).toBe(64);
-  for (const data of Object.values(frames)) {
-    expect(data.filter(frame => frame.rail > 66 && frame.rail < 206).length).toBeGreaterThanOrEqual(3);
-    expect(data.some(frame => frame.labelOpacity > 0 && frame.labelOpacity < 1)).toBe(true);
-    expect(Math.max(...data.map(frame => Math.abs(frame.rail - frame.workspaceLeft)))).toBeLessThan(2);
-    expect(Math.max(...data.map(frame => Math.abs(frame.iconLeft - data[0].iconLeft)))).toBeLessThan(1);
+  expectSettled(collapse[0], true);
+  expectSettled(collapse.at(-1)!, false);
+  expectSettled(expand[0], false);
+  expectSettled(expand.at(-1)!, true);
+  // Check every native frame. Interior checkpoints and their order are tested at fixed times separately.
+  expectLayout(collapse);
+  expectLayout(expand);
+});
+
+test('R2 rail reverses a CSS transition from an intermediate width', async ({ page }) => {
+  const [outgoing, returning, settled] = await exerciseRail(page, 'reverse');
+  const before = outgoing.at(-1)!;
+  const duringReturn = returning.at(-1)!;
+  expect(before.expanded).toBe(false);
+  expect(duringReturn.expanded).toBe(true);
+  expect(duringReturn.rail).toBeGreaterThan(before.rail + .5);
+  for (const frames of [outgoing, returning]) {
+    expect(frames.filter(frame => frame.rail > 66 && frame.rail < 206)).toHaveLength(3);
   }
-  expect(frames.reverse.some((frame, index, data) => index && frame.rail > data[index - 1].rail + .5)).toBe(true);
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(outgoing[0].rail).toBeGreaterThan(outgoing[1].rail);
+  expect(outgoing[1].rail).toBeGreaterThan(outgoing[2].rail);
+  expect(returning[0].rail).toBeLessThan(returning[1].rail);
+  expect(returning[1].rail).toBeLessThan(returning[2].rail);
+  const frames = [...outgoing, ...returning, ...settled];
+  expect(frames.some(frame => frame.labelOpacity > 0 && frame.labelOpacity < 1)).toBe(true);
+  expectSettled(settled.at(-1)!, true);
+  expectLayout(frames);
+});
+
+test('R2 rapid sidebar clicks settle, including with reduced motion', async ({ page }) => {
+  const [frames] = await exerciseRail(page, 'rapid');
+  expect(frames.slice(0, 3).map(frame => frame.expanded)).toEqual([false, true, false]);
+  expectSettled(frames.at(-1)!, false);
+  expectLayout(frames);
+
+  const toggle = page.locator('.sidebar-toggle');
+  const rail = page.locator('#main-navigation');
   await page.setViewportSize({ width: 834, height: 1194 });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.locator('#main-navigation')).toHaveCSS('transition-duration', '0s');
+  await expect(rail).toHaveCSS('transition-duration', '0s');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(rail).toHaveCSS('width', '208px');
+  await expect(rail).toHaveCSS('transition-duration', '0s');
+  await expect(page.locator('.workspace')).toHaveJSProperty('offsetLeft', 208);
+  await expect(rail.locator('.nav-label').first()).toHaveCSS('opacity', '1');
 });

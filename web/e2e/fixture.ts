@@ -104,6 +104,7 @@ export const fixtureNewPassword = 'test-only-new-password';
 type Controls = {
   authenticated?: boolean; empty?: boolean; configFailure?: boolean; searchDelay?: boolean;
   manyTasks?: boolean; showcase?: boolean; conflict?: boolean; mismatch?: boolean; scanFailure?: boolean; paginationTasks?: boolean;
+  nativeClock?: boolean;
 };
 
 export const test = base.extend<{ fixture: (controls?: Controls) => ReturnType<typeof install> }>({
@@ -171,7 +172,7 @@ export async function install(page: Page, origin: string, controls: Controls, un
       { source_name: 'demo.srt', video_path: movie, saved_path: saved, status: 'uploaded', message: '已保存到视频旁' }
     ] };
   };
-  await page.clock.setFixedTime(new Date(frozen));
+  if (!controls.nativeClock) await page.clock.setFixedTime(new Date(frozen));
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
