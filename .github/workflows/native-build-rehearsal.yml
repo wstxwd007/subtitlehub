@@ -1,0 +1,246 @@
+name: Native build rehearsal
+
+on:
+  push:
+    branches: [ci/v0.2.27-native-build]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-rehearsal-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    outputs:
+      tree: ${{ steps.bundle.outputs.tree }}
+      version: ${{ steps.bundle.outputs.version }}
+      web_sha: ${{ steps.bundle.outputs.web_sha }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Verify and build a single source-bound web artifact
+        id: bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree=$(git rev-parse HEAD^{tree})
+          version=$(sh scripts/release-version.sh candidate "$GITHUB_SHA")
+          cd web
+          npm ci
+          npm audit --audit-level=high
+          npm run check
+          npm test
+          VITE_APP_VERSION="$version" npm run build
+          cd ..
+          mkdir "$RUNNER_TEMP/ui"
+          tar -C internal/webui -cf "$RUNNER_TEMP/ui/dist.tar" dist
+          web_sha=$(sha256sum "$RUNNER_TEMP/ui/dist.tar" | cut -d' ' -f1)
+          lock=$(sha256sum web/package-lock.json | cut -d' ' -f1)
+          jq -n --arg commit "$GITHUB_SHA" --arg tree "$tree" --arg version "$version" \
+            --arg digest "$web_sha" --arg lock "$lock" --arg node "$(node --version)" --arg npm "$(npm --version)" \
+            '{commit:$commit,tree:$tree,version:$version,distSha256:$digest,lockSha256:$lock,node:$node,npm:$npm,mode:"production"}' \
+            > "$RUNNER_TEMP/ui/web.json"
+          printf 'tree=%s\nversion=%s\nweb_sha=%s\n' "$tree" "$version" "$web_sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        with:
+          name: native-web
+          path: ${{ runner.temp }}/ui/
+          if-no-files-found: error
+          retention-days: 1
+
+  native:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64, machine: x86_64, runner_arch: X64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64, machine: aarch64, runner_arch: ARM64 }
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      MACHINE: ${{ matrix.machine }}
+      EXPECTED_RUNNER_ARCH: ${{ matrix.runner_arch }}
+      ACTUAL_RUNNER_ARCH: ${{ runner.arch }}
+      SOURCE_TREE: ${{ needs.web.outputs.tree }}
+      APP_VERSION: ${{ needs.web.outputs.version }}
+      WEB_SHA: ${{ needs.web.outputs.web_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          artifact-ids: ${{ needs.web.outputs.artifact }}
+          path: ${{ runner.temp }}/web-input
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Validate source, native runner and web build input
+        run: |
+          set -euo pipefail
+          printf 'uname=%s runner=%s platform=linux/%s\n' "$(uname -m)" "$ACTUAL_RUNNER_ARCH" "$ARCH"
+          test "$(uname -m)" = "$MACHINE"
+          test "$ACTUAL_RUNNER_ARCH" = "$EXPECTED_RUNNER_ARCH"
+          test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/$ARCH"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          test "$(sh scripts/release-version.sh candidate "$GITHUB_SHA")" = "$APP_VERSION"
+          source="$RUNNER_TEMP/web-input"
+          lock=$(sha256sum web/package-lock.json | cut -d' ' -f1)
+          jq -e --arg commit "$GITHUB_SHA" --arg tree "$SOURCE_TREE" --arg version "$APP_VERSION" \
+            --arg digest "$WEB_SHA" --arg lock "$lock" \
+            '.commit==$commit and .tree==$tree and .version==$version and .distSha256==$digest and .lockSha256==$lock and .mode=="production"' \
+            "$source/web.json" > /dev/null
+          printf '%s  %s\n' "$WEB_SHA" "$source/dist.tar" | sha256sum -c
+          mkdir "$RUNNER_TEMP/validated" "$RUNNER_TEMP/native"
+          tar -xf "$source/dist.tar" -C "$RUNNER_TEMP/validated"
+          test -s "$RUNNER_TEMP/validated/dist/index.html"
+      - name: Build exactly one OCI image on the native architecture
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        env:
+          DOCKER_BUILD_RECORD_RETENTION_DAYS: 1
+        with:
+          context: .
+          file: ./Dockerfile.native
+          platforms: linux/${{ matrix.arch }}
+          build-contexts: |
+            validated_web=${{ runner.temp }}/validated
+          push: false
+          build-args: |
+            APP_VERSION=${{ env.APP_VERSION }}
+          annotations: |
+            index,manifest:org.opencontainers.image.version=${{ env.APP_VERSION }}
+            index,manifest:org.opencontainers.image.revision=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.version=${{ env.APP_VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          sbom: true
+          provenance: mode=max
+          outputs: type=oci,dest=${{ runner.temp }}/native/image.oci.tar
+          cache-from: type=gha,scope=native-${{ matrix.arch }}-${{ hashFiles('Dockerfile.native', 'go.sum', 'web/package-lock.json', 'cmd/subtitlehub/VERSION') }}
+          cache-to: type=gha,mode=min,scope=native-${{ matrix.arch }}-${{ hashFiles('Dockerfile.native', 'go.sum', 'web/package-lock.json', 'cmd/subtitlehub/VERSION') }}
+      - name: Load the exact verified OCI manifest
+        id: digest
+        run: |
+          set -euo pipefail
+          python3 scripts/native-oci.py verify --source "$RUNNER_TEMP/native/image.oci.tar" --out "$RUNNER_TEMP/single" \
+            --arch "$ARCH" --commit "$GITHUB_SHA" --tree "$SOURCE_TREE" --version "$APP_VERSION" \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --web-sha "$WEB_SHA"
+          digest=$(jq -er .digest "$RUNNER_TEMP/single/identity.json")
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo docker-registry
+          export REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY="$RUNNER_TEMP/registry-storage"
+          export REGISTRY_HTTP_ADDR=127.0.0.1:5491
+          mkdir "$REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY"
+          docker-registry serve /etc/docker/registry/config.yml > "$RUNNER_TEMP/registry.log" 2>&1 &
+          registry=$!
+          trap 'kill "$registry" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:5491/v2/ >/dev/null && break
+            sleep 1
+          done
+          skopeo copy --dest-tls-verify=false --preserve-digests \
+            "oci:$RUNNER_TEMP/single:verified" docker://127.0.0.1:5491/subtitlehub:verified
+          remote_digest=$(skopeo inspect --tls-verify=false --format '{{.Digest}}' docker://127.0.0.1:5491/subtitlehub:verified)
+          test "$remote_digest" = "$digest"
+          image="127.0.0.1:5491/subtitlehub@$digest"
+          docker pull "$image"
+          docker image inspect "$image" --format '{{json .RepoDigests}}' | jq -e --arg image "$image" 'index($image) != null'
+          printf 'manifest=%s\nimage=%s\n' "$digest" "$image" >> "$GITHUB_OUTPUT"
+      - name: Scan the manifest already loaded in the local daemon
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          scan-type: image
+          image-ref: ${{ steps.digest.outputs.image }}
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+      - name: Smoke test exact manifest and seal evidence
+        env:
+          IMAGE: ${{ steps.digest.outputs.image }}
+          MANIFEST: ${{ steps.digest.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          container="native-smoke-$GITHUB_RUN_ID-$ARCH"
+          volume="native-state-$GITHUB_RUN_ID-$ARCH"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true; docker volume rm "$volume" >/dev/null 2>&1 || true' EXIT
+          docker volume create "$volume" >/dev/null
+          docker run -d --name "$container" -p 127.0.0.1::80 -v "$volume:/data" -e SUBTITLEHUB_WEB_SETUP=true "$IMAGE" >/dev/null
+          origin="http://$(docker port "$container" 80/tcp)"
+          python3 scripts/native-smoke.py "$container" "$origin" "$APP_VERSION"
+          jq --arg manifest "$MANIFEST" --argjson now "$(date +%s)" \
+            '. + {scanDigest:$manifest,smokeDigest:$manifest,verifiedAt:$now}' \
+            "$RUNNER_TEMP/single/identity.json" > "$RUNNER_TEMP/native/evidence.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-${{ matrix.arch }}
+          path: ${{ runner.temp }}/native/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  rehearse:
+    needs: [web, native]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE_TREE: ${{ needs.web.outputs.tree }}
+      APP_VERSION: ${{ needs.web.outputs.version }}
+      WEB_SHA: ${{ needs.web.outputs.web_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check artifact identity in this workflow run
+        id: gets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          payload=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts")
+          ids=$(jq -er --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" '
+            [.artifacts[] | select(.name=="native-amd64" or .name=="native-arm64")]
+            | if length==2 and ([.[].name]|unique|length)==2 and all(.[]; .expired==false and .workflow_run.id==$run and .workflow_run.head_sha==$sha)
+              then map(.id|tostring)|join(",") else error("native artifact identity mismatch") end' <<< "$payload")
+          printf 'ids=%s\n' "$ids" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          artifact-ids: ${{ steps.gets.outputs.ids }}
+          path: ${{ runner.temp }}/proof
+      - name: Assemble a local dual-architecture OCI index without rebuilding
+        run: |
+          set -euo pipefail
+          bash scripts/test-docker-tag-policy.sh
+          python3 scripts/native-oci.py rehearse --source "$RUNNER_TEMP/proof" --out "$RUNNER_TEMP/index" \
+            --commit "$GITHUB_SHA" --tree "$SOURCE_TREE" --version "$APP_VERSION" --run "$GITHUB_RUN_ID" \
+            --attempt "$GITHUB_RUN_ATTEMPT" --web-sha "$WEB_SHA"
+          cat "$RUNNER_TEMP/index/rehearsal.json"
+          tar -C "$RUNNER_TEMP/index" -cf "$RUNNER_TEMP/native-index.oci.tar" .
+          (cd "$RUNNER_TEMP" && sha256sum native-index.oci.tar > native-index.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-rehearsal-index
+          path: |
+            ${{ runner.temp }}/native-index.oci.tar
+            ${{ runner.temp }}/native-index.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
