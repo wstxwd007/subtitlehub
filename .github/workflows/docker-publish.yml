@@ -16,7 +16,9 @@ permissions:
 
 concurrency:
   group: docker-publish-${{ github.ref }}
-  cancel-in-progress: false
+  # Main is a rolling development channel: only its newest commit matters.
+  # Keep release-tag builds serialized and never cancel them on a later push.
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
   publish:
