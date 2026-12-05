@@ -9,8 +9,13 @@ test('R3 shell keeps identification fixed and the account menu keyboard reachabl
   await page.goto('/');
   const logo = page.locator('.app-brand .brand-mark');
   const footer = page.locator('.sidebar-footer');
-  const toggle = footer.getByRole('button', { name: '折叠侧栏' });
+  const toggle = page.locator('.sidebar-toggle');
+  const version = footer.getByRole('button', { name: /版本详情/ });
+  await expect(toggle).toHaveCount(1);
   await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAccessibleName('折叠侧栏');
+  await expect(toggle).toHaveAttribute('aria-controls', 'main-navigation');
+  await expect(footer.getByRole('button')).toHaveCount(1);
   const first = (await logo.boundingBox())!;
   expect(first.x).toBeLessThan(24);
   const controls = page.locator('.workspace-controls');
@@ -31,21 +36,92 @@ test('R3 shell keeps identification fixed and the account menu keyboard reachabl
   await page.getByRole('heading', { name: '运行概览', level: 1 }).click();
   await expect(menu).toBeHidden();
   await expect(account).toBeFocused();
-  await toggle.click();
+  await version.focus();
+  await page.keyboard.press('Tab');
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAccessibleName('展开侧栏');
   expect((await logo.boundingBox())!.x).toBe(first.x);
   await expect(navigation(page)).toHaveCSS('width', '64px');
-  await footer.getByRole('button', { name: /版本详情/ }).click();
+  await version.click();
   await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' })).toContainText('前端资源');
   await page.keyboard.press('Escape');
-  await expect(footer.getByRole('button', { name: /版本详情/ })).toBeFocused();
+  await expect(version).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(footer).toBeHidden();
+  await expect(toggle).toBeHidden();
   await expect(page.locator('.mobile-brand')).toBeVisible();
   await expect(navigation(page)).toBeVisible();
   await account.click();
   await menu.getByRole('button', { name: '关于 SubtitleHub' }).click();
   await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' })).toContainText('390 × 844');
 });
+
+const railCases = [
+  { width: 1080, height: 2100, zoom: 100, density: 'standard' },
+  { width: 1080, height: 2100, zoom: 150, density: 'comfortable' },
+  { width: 720, height: 190, zoom: 80, density: 'compact' },
+  { width: 839, height: 300, zoom: 90, density: 'comfortable' },
+  { width: 840, height: 240, zoom: 110, density: 'standard' },
+  { width: 720, height: 210, zoom: 125, density: 'compact' }
+];
+
+for (const { width, height, zoom, density } of railCases) {
+  test(`R3 rail has no horizontal overflow at ${width}×${height}, ${zoom}% ${density}`, async ({ page, fixture }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(preferences => localStorage.setItem('subtitlehub-view-preferences-v1', JSON.stringify(preferences)), {
+      version: 1, theme: 'light', sidebar: 'expanded', zoom, density
+    });
+    await fixture();
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('data-density', density);
+    await expect(page.locator('html')).toHaveCSS('font-size', zoom * .16 + 'px');
+    const toggle = page.locator('.sidebar-toggle');
+    const nav = navigation(page);
+    await expect(nav.locator('.nav-label').first()).toHaveCSS('text-align', 'start');
+    const positions = [];
+    for (const expanded of [true, false]) {
+      if (!expanded) await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+      const geometry = await toggle.evaluate(button => {
+        const selectors = ['.app-sidebar', '.adaptive-navigation', '.sidebar-footer', '.app-brand', '.sidebar-toggle'];
+        const overflows = selectors.map(selector => {
+          const element = document.querySelector(selector)!;
+          return [selector, element.scrollWidth - element.clientWidth];
+        });
+        const bounds = button.getBoundingClientRect();
+        const boundary = document.querySelector('.app-sidebar')!.getBoundingClientRect().right;
+        const overlap = [...document.querySelectorAll('.app-brand .brand-mark, .app-brand .brand-name, .adaptive-navigation button, .workspace-context, .workspace-controls > button')]
+          .some(element => {
+            const rect = element.getBoundingClientRect();
+            return rect.left < bounds.right && rect.right > bounds.left && rect.top < bounds.bottom && rect.bottom > bounds.top;
+          });
+        return { overflows, boundary, top: bounds.top, left: bounds.left, right: bounds.right, overlap };
+      });
+      for (const [selector, overflow] of geometry.overflows) expect(overflow, String(selector)).toBe(0);
+      expect(geometry.left).toBeLessThan(geometry.boundary);
+      expect(geometry.right).toBeGreaterThan(geometry.boundary);
+      expect(geometry.overlap).toBe(false);
+      await expect(nav).toHaveCSS('overflow-x', 'hidden');
+      positions.push(geometry);
+    }
+    const [expanded, collapsed] = positions;
+    expect(collapsed.top).toBe(expanded.top);
+    expect(expanded.left - collapsed.left).toBeCloseTo(expanded.boundary - collapsed.boundary, 1);
+
+    if (height <= 240) {
+      expect(await nav.evaluate(el => el.scrollHeight)).toBeGreaterThan(await nav.evaluate(el => el.clientHeight));
+      const links = nav.getByRole('button');
+      const count = await links.count();
+      await links.first().focus();
+      for (let index = 1; index < count; index++) await page.keyboard.press('Tab');
+      await expect(links.last()).toBeFocused();
+      await expect(links.last()).toHaveCSS('outline-style', 'solid');
+      await expect.poll(() => nav.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      await expect.poll(() => nav.evaluate(el => el.scrollLeft)).toBe(0);
+    }
+  });
+}
 
 test('R3 display choices migrate, persist and reset without saving business drafts', async ({ page, fixture }) => {
   await page.setViewportSize({ width: 1280, height: 720 });

@@ -382,13 +382,13 @@ test('visible shell and key text colors meet contrast targets in both themes', a
     const colors = await page.evaluate(() => {
       const styles = getComputedStyle(document.documentElement);
       const color = (key: string) => styles.getPropertyValue('--' + key).trim();
-      const brand = document.querySelector('.app-brand strong')!.getBoundingClientRect();
-      const collapse = document.querySelector('.sidebar-toggle')!.getBoundingClientRect();
+      const toggle = document.querySelector('.sidebar-toggle')!.getBoundingClientRect();
+      const brand = [...document.querySelectorAll('.app-brand .brand-mark, .app-brand .brand-name')];
       return {
         pairs: [['text', 'bg'], ['muted', 'panel'], ['primary', 'primary-soft'], ['green', 'green-soft'],
           ['red', 'red-soft'], ['amber', 'amber-soft']].map(([fg, bg]) => [color(fg), color(bg)])
           .concat([['#fff', color('service-start')], ['#eaf1ff', color('service-end')]]),
-        brandAboveToggle: brand.bottom <= collapse.top
+        brandClear: brand.every(element => element.getBoundingClientRect().right <= toggle.left)
       };
     });
     function luminosity(hex: string) {
@@ -404,7 +404,7 @@ test('visible shell and key text colors meet contrast targets in both themes', a
       const second = luminosity(background);
       expect((Math.max(first, second) + .05) / (Math.min(first, second) + .05), foreground + ' on ' + background).toBeGreaterThanOrEqual(4.5);
     }
-    expect(colors.brandAboveToggle).toBe(true);
+    expect(colors.brandClear).toBe(true);
   }
 });
 

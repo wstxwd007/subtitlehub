@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test } from './fixture';
+import { openViewPreferences } from './shell-controls';
 
 const r3Evidence = process.env.ADAPTIVE_R3_BUILD === '1';
 test.use({
@@ -17,8 +18,8 @@ test.beforeEach(async ({ page, fixture }) => {
   await expect(page.getByRole('navigation', { name: '主要导航' })).toBeVisible();
 });
 
-function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid') {
-  return page.evaluate(async mode => {
+function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid', scale = 1) {
+  return page.evaluate(async ({ mode, scale }) => {
     const button = document.querySelector<HTMLButtonElement>('.sidebar-toggle')!;
     const shell = document.querySelector<HTMLElement>('.app-shell')!;
     const nav = document.querySelector<HTMLElement>('#main-navigation')!;
@@ -27,16 +28,28 @@ function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid') {
     const logo = document.querySelector<HTMLElement>('.app-brand .brand-mark')!;
     const controls = document.querySelector<HTMLElement>('.workspace-controls')!;
     const label = nav.querySelector<HTMLElement>('.nav-label')!;
-    const read = (ms = 0) => ({
-      ms,
-      rail: nav.getBoundingClientRect().width,
-      workspaceLeft: main.getBoundingClientRect().left,
-      iconLeft: icon.getBoundingClientRect().left,
-      logoLeft: logo.getBoundingClientRect().left,
-      controlsRight: controls.getBoundingClientRect().right,
-      labelOpacity: Number(getComputedStyle(label).opacity),
-      expanded: button.getAttribute('aria-expanded') === 'true'
-    });
+    const sidebar = document.querySelector<HTMLElement>('.app-sidebar')!;
+    const inspected = [sidebar, nav, logo.parentElement!, document.querySelector('.sidebar-footer')!, button];
+    const small = 64 * scale;
+    const large = 208 * scale;
+    const read = (ms = 0) => {
+      const toggle = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(toggle.x + toggle.width / 2, toggle.y + toggle.height / 2);
+      return {
+        ms,
+        rail: nav.getBoundingClientRect().width,
+        workspaceLeft: main.getBoundingClientRect().left,
+        iconLeft: icon.getBoundingClientRect().left,
+        logoLeft: logo.getBoundingClientRect().left,
+        controlsRight: controls.getBoundingClientRect().right,
+        toggleTop: toggle.top,
+        toggleInset: toggle.left - sidebar.getBoundingClientRect().right,
+        toggleHit: button.contains(hit),
+        horizontalOverflow: inspected.map(element => element.scrollWidth - element.clientWidth),
+        labelOpacity: Number(getComputedStyle(label).opacity),
+        expanded: button.getAttribute('aria-expanded') === 'true'
+      };
+    };
 
     async function click() {
       button.click();
@@ -52,7 +65,7 @@ function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid') {
         await nextFrame();
         const frame = read(performance.now() - start);
         data.push(frame);
-        if (frame.rail === target && frame.labelOpacity === (target === 208 ? 1 : 0)) return data;
+        if (frame.rail === target && frame.labelOpacity === (target === large ? 1 : 0)) return data;
       }
       throw new Error('Rail did not settle: ' + JSON.stringify({ target, last: data.slice(-3) }));
     }
@@ -95,7 +108,7 @@ function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid') {
         await Promise.all([width.transition.finished, opacity.transition.finished]);
         return frames;
       }
-      return [await record(64), await record(208)];
+      return [await record(small), await record(large)];
     }
 
     if (mode === 'reverse') {
@@ -104,31 +117,35 @@ function exerciseRail(page: Page, mode: 'natural' | 'reverse' | 'rapid') {
       await click();
       const returning = sampleTransition();
       for (const animation of returning.animations) animation.play();
-      return [outgoing.frames, returning.frames, await sample(208, [])];
+      return [outgoing.frames, returning.frames, await sample(large, [])];
     }
 
     const clicks = [await click(), await click(), await click()];
-    return [await sample(64, clicks)];
-  }, mode);
+    return [await sample(small, clicks)];
+  }, { mode, scale });
 }
 
 type RailFrame = Awaited<ReturnType<typeof exerciseRail>>[number][number];
 
-function expectLayout(frames: RailFrame[]) {
+function expectLayout(frames: RailFrame[], scale = 1) {
   for (const frame of frames) {
-    expect(frame.rail).toBeGreaterThanOrEqual(64);
-    expect(frame.rail).toBeLessThanOrEqual(208);
+    expect(frame.rail).toBeGreaterThanOrEqual(64 * scale);
+    expect(frame.rail).toBeLessThanOrEqual(208 * scale);
     expect(frame.labelOpacity).toBeGreaterThanOrEqual(0);
     expect(frame.labelOpacity).toBeLessThanOrEqual(1);
+    expect(frame.toggleHit).toBe(true);
+    expect(frame.horizontalOverflow, `sidebar, navigation, brand, footer and toggle at ${frame.rail}px`).toEqual([0, 0, 0, 0, 0]);
   }
   expect(Math.max(...frames.map(frame => Math.abs(frame.rail - frame.workspaceLeft)))).toBeLessThan(2);
   expect(Math.max(...frames.map(frame => Math.abs(frame.iconLeft - frames[0].iconLeft)))).toBeLessThan(1);
   expect(Math.max(...frames.map(frame => Math.abs(frame.logoLeft - frames[0].logoLeft)))).toBeLessThan(1);
   expect(Math.max(...frames.map(frame => Math.abs(frame.controlsRight - frames[0].controlsRight)))).toBeLessThan(1);
+  expect(Math.max(...frames.map(frame => Math.abs(frame.toggleTop - frames[0].toggleTop)))).toBeLessThan(1);
+  expect(Math.max(...frames.map(frame => Math.abs(frame.toggleInset - frames[0].toggleInset)))).toBeLessThan(1);
 }
 
-function expectSettled(frame: RailFrame, expanded: boolean) {
-  expect(frame.rail).toBe(expanded ? 208 : 64);
+function expectSettled(frame: RailFrame, expanded: boolean, scale = 1) {
+  expect(frame.rail).toBe((expanded ? 208 : 64) * scale);
   expect(frame.labelOpacity).toBe(expanded ? 1 : 0);
   expect(frame.expanded).toBe(expanded);
 }
@@ -207,4 +224,21 @@ test('R2 rapid sidebar clicks settle, including with reduced motion', async ({ p
   await expect(shell).toHaveCSS('transition-duration', '0s');
   await expect(page.locator('.workspace')).toHaveJSProperty('offsetLeft', 208);
   await expect(rail.locator('.nav-label').first()).toHaveCSS('opacity', '1');
+});
+
+test('R3 sidebar overflow and edge anchor hold during a reversal at 150% in a tall viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 2100 });
+  const preferences = await openViewPreferences(page);
+  await preferences.getByLabel('应用内缩放').selectOption('150');
+  await preferences.getByLabel('显示密度').selectOption('comfortable');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#main-navigation')).toHaveCSS('width', '312px');
+  const [outgoing, returning, settled] = await exerciseRail(page, 'reverse', 1.5);
+  for (const frames of [outgoing, returning]) {
+    expect(frames.filter(frame => frame.rail > 96 && frame.rail < 312)).toHaveLength(3);
+  }
+  expect(outgoing[2].rail).toBeLessThan(outgoing[0].rail);
+  expect(returning[2].rail).toBeGreaterThan(returning[0].rail);
+  expectSettled(settled.at(-1)!, true, 1.5);
+  expectLayout([...outgoing, ...returning, ...settled], 1.5);
 });

@@ -65,12 +65,6 @@
     <div class="app-brand" aria-label="SubtitleHub">{@render brand()}</div>
     <AdaptiveNavigation items={navigation} current={section} {icon} {onSelect} />
     <div class="sidebar-footer">
-      <button class="sidebar-toggle icon-button" type="button" aria-label={expanded ? '折叠侧栏' : '展开侧栏'}
-        title={expanded ? '折叠侧栏' : '展开侧栏'} aria-controls="main-navigation" aria-expanded={expanded}
-        on:click={() => updatePreferences({ ...preferences, sidebar: expanded ? 'collapsed' : 'expanded' })}>
-        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m14 5-7 7 7 7m5-14v14"/></svg>
-        <span class="sidebar-action-label" aria-hidden="true">{expanded ? '折叠侧栏' : '展开侧栏'}</span>
-      </button>
       <button class="sidebar-version" class:warning={versionMismatch} type="button" title={versionLabel}
         aria-label={'版本详情 ' + versionLabel} on:click={event => headerControls.openAbout(event.currentTarget)}>
         <span class="version-full">{shortVersion}</span><span class="version-compact">{compactVersion}</span>
@@ -79,6 +73,11 @@
   </aside>
   <div class="workspace">
     <header class="workspace-header">
+      <button class="sidebar-toggle icon-button" type="button" aria-label={expanded ? '折叠侧栏' : '展开侧栏'}
+        title={expanded ? '折叠侧栏' : '展开侧栏'} aria-controls="main-navigation" aria-expanded={expanded}
+        on:click={() => updatePreferences({ ...preferences, sidebar: expanded ? 'collapsed' : 'expanded' })}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m14 5-7 7 7 7m5-14v14"/></svg>
+      </button>
       <div class="mobile-brand" aria-label="SubtitleHub">{@render brand()}</div>
       <span class="workspace-context">{pageLabel}</span>
       <GlobalControls bind:this={headerControls} {...controls} {preferences} onPreferences={updatePreferences} />
