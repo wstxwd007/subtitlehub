@@ -7,6 +7,7 @@ import json
 import pathlib
 import re
 import shutil
+import sys
 import tarfile
 import time
 
@@ -76,8 +77,43 @@ class OCI:
         dump(output / "index.json", {"schemaVersion": 2, "mediaType": INDEX, "manifests": manifests})
 
 
+def manifest_entries(archive, arch):
+    """Resolve OCI layout indexes without trusting unverified nested descriptors."""
+    seen = set()
+
+    def walk(index, depth):
+        require(depth <= 8, "OCI index nesting limit exceeded")
+        require(index.get("schemaVersion") == 2 and index.get("mediaType", INDEX) == INDEX,
+                "invalid nested OCI index")
+        entries = index.get("manifests")
+        require(isinstance(entries, list) and entries, "empty or invalid OCI index")
+        for entry in entries:
+            require(isinstance(entry, dict), "invalid OCI descriptor")
+            media_type = entry.get("mediaType")
+            digest = entry.get("digest", "")
+            platform = entry.get("platform", {})
+            require(isinstance(digest, str) and DIGEST.fullmatch(digest), "invalid descriptor digest")
+            require(isinstance(platform, dict), "invalid OCI descriptor platform")
+            print(json.dumps({"ociDepth": depth, "mediaType": media_type, "digest": digest,
+                              "platform": {key: platform.get(key) for key in ("os", "architecture", "variant")}}),
+                  file=sys.stderr)
+            require(digest not in seen, "duplicate OCI descriptor or index cycle")
+            seen.add(digest)
+            if media_type == INDEX:
+                require(not platform or (platform.get("os") == "linux" and platform.get("architecture") == arch),
+                        "unexpected nested index platform")
+                require(entry.get("annotations", {}).get("vnd.docker.reference.type") != "attestation-manifest",
+                        "attestation descriptor cannot be an index")
+                yield from walk(archive.blob(entry, True), depth + 1)
+            else:
+                require(media_type == IMAGE, "unexpected OCI descriptor media type")
+                yield entry
+
+    yield from walk(archive.index, 0)
+
+
 def verify(archive, arch, commit, version):
-    entries = archive.index["manifests"]
+    entries = manifest_entries(archive, arch)
     business = []
     attestations = []
     for entry in entries:
