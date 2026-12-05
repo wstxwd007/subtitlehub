@@ -41,9 +41,10 @@ test('identity-qualified A with release conflict is not described as auto eligib
 });
 test('responsive playlist controls are wrapping cards and failed task evidence is rendered',()=>{
   const app=readFileSync(new URL('../src/App.svelte',import.meta.url),'utf8');
+  const tasks=readFileSync(new URL('../src/pages/TasksPage.svelte',import.meta.url),'utf8');
   const css=readFileSync(new URL('../src/app.css',import.meta.url),'utf8');
   assert.match(app,/media_id:item.media_id,playlist_id:playlistID/);
   assert.match(app,/disabled=\{mediaBusy\[unit.item.path\] \|\| discActionsBlocked\(unit.item\)\}/);
-  assert.match(app,/matchEvidenceChips\(task\)/);
+  assert.match(tasks,/matchEvidenceChips\(task\)/);
   assert.match(css,/\.bluray-playlist-options\s*\{[^}]*minmax\(min\(100%,180px\),1fr\)/);
 });

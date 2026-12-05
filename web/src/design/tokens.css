@@ -1,0 +1,37 @@
+:root {
+  --ui-density: 1;
+  font-size: calc(100% * var(--ui-scale, 1));
+  --brand: #2563eb;
+  --space-1: calc(.25rem * var(--ui-density));
+  --space-2: calc(.5rem * var(--ui-density));
+  --space-3: calc(.75rem * var(--ui-density));
+  --space-4: calc(1rem * var(--ui-density));
+  --space-6: calc(1.5rem * var(--ui-density));
+  --space-8: calc(2rem * var(--ui-density));
+  --radius: .75rem;
+  --touch-target: max(44px, 2.75rem);
+  --font-caption: 0.8125rem;
+  --font-body: 0.875rem;
+  --font-section: 1.125rem;
+  --font-page: 1.625rem;
+  --font-number: clamp(1.75rem, 1.58rem + 0.4vw, 2rem);
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-rail: 260ms;
+  --motion-reveal: 150ms;
+  --motion-dialog: 200ms;
+  --motion-control: 120ms;
+  --motion-theme: 180ms;
+}
+
+:root[data-density="compact"] { --ui-density: .8; }
+:root[data-density="comfortable"] { --ui-density: 1.2; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-rail: 0ms;
+    --motion-reveal: 0ms;
+    --motion-dialog: 0ms;
+    --motion-control: 0ms;
+    --motion-theme: 0ms;
+  }
+}

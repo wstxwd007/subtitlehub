@@ -20,6 +20,10 @@ export type TaskSummary = {
 
 export type TaskSummaryMetric = { label: string; value: number };
 
+export function newestTasksFirst<T extends { started_at: string }>(items: T[]): T[] {
+  return [...items].sort((first, second) => (Date.parse(second.started_at) || 0) - (Date.parse(first.started_at) || 0));
+}
+
 const summaryKeys: Array<keyof TaskSummary> = [
   'indexed', 'processed', 'manual_only', 'external_chinese', 'embedded_chinese',
   'missing', 'deferred', 'ignored', 'matched', 'downloaded', 'failed', 'uploaded', 'unmatched'

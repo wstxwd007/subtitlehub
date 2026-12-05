@@ -1,17 +1,17 @@
-# v0.2.25 Candidate：QNAP 验收与回滚
+# v0.2.27 Candidate R1 QNAP 验收与回滚
 
 本流程只使用 Candidate 镜像归档，不推送外部镜像仓库，不覆盖 `latest`，也不创建正式 Release。当前 QNAP 为 x86 平台时使用 AMD64 归档；ARM64 归档用于独立架构构建验证。
 
 ## 取得 Candidate
 
-在 GitHub Actions 中打开 **Candidate Verification**，从 `feature/v0.2.25-security-stability` 手动运行。只有 AMD64、ARM64 构建及两份 Trivy 扫描均通过，工作流才会上传一个保留 1 天的 Artifact，内含两个 Docker 归档和 SHA256SUMS。
+在 GitHub Actions 中打开 **Candidate Verification**，选择待验收的候选分支，例如 `feat/v0.2.27-candidate-r3`，并输入完整提交 SHA。只有 AMD64、ARM64 构建、两份 Trivy 扫描和各自烟测均通过，工作流才会上传一个保留 1 天的 Artifact，内含两个 Docker 归档和 SHA256SUMS。
 
 下载 Artifact 并校验：
 
 ```sh
 sha256sum -c SHA256SUMS
 docker load -i subtitlehub-amd64.tar
-docker image inspect wstxwd007/subtitlehub:0.2.25-candidate.<full-commit-sha> --format '{{json .Config.Labels}}'
+docker image inspect wstxwd007/subtitlehub:0.2.27-candidate.<full-commit-sha> --format '{{json .Config.Labels}}'
 ```
 
 镜像标签包含构建所用的完整 Git SHA。不要将其重新标记为 `latest`。
@@ -20,7 +20,7 @@ docker image inspect wstxwd007/subtitlehub:0.2.25-candidate.<full-commit-sha> --
 
 在 QNAP Container Station 中记录现有 SubtitleHub 容器的镜像、端口、环境变量、网络和 `/data` 挂载配置。先确认现有 `/data` 挂载可写且有足够空间。不要删除或清空 `/data`。
 
-如果当前服务已经是 v0.2.25，先创建一致性备份：
+如果当前服务已使用加密凭据格式（v0.2.25 起），先创建一致性备份：
 
 ```sh
 docker exec subtitlehub /usr/local/bin/subtitlehub admin backup --destination /data/backups/pre-candidate-YYYYMMDD-HHMMSS.db
@@ -46,10 +46,10 @@ docker cp subtitlehub:/data/provider-keys.json /share/<secure-backup-location>/p
 
 停止 Candidate 容器。若回滚目标为 v0.2.24，必须使用 v0.2.25 首次升级时自动生成的明文 `pre-migration-*.db`，不能把已经加密的 post-upgrade 数据库直接交给 v0.2.24。
 
-使用一个临时 v0.2.25 Candidate 容器挂载同一个 `/data` 卷执行离线恢复（示例假设旧容器已保留为 `subtitlehub-v024-backup`）：
+使用一个临时 v0.2.27 Candidate 容器挂载同一个 `/data` 卷执行离线恢复（示例假设旧容器已保留为 `subtitlehub-v024-backup`）：
 
 ```sh
-docker run --rm --volumes-from subtitlehub-v024-backup --entrypoint /usr/local/bin/subtitlehub wstxwd007/subtitlehub:0.2.25-candidate.<full-commit-sha> admin restore --backup /data/backups/pre-migration-<timestamp>.db
+docker run --rm --volumes-from subtitlehub-v024-backup --entrypoint /usr/local/bin/subtitlehub wstxwd007/subtitlehub:0.2.27-candidate.<full-commit-sha> admin restore --backup /data/backups/pre-migration-<timestamp>.db
 ```
 
 恢复命令会校验清单、SQLite 完整性、状态版本、密钥版本和密文认证，并要求数据库进程锁空闲。恢复成功后，将旧容器恢复为原服务名称并启动 v0.2.24。该回滚回到升级前数据库状态，升级后的新任务和设置变更不会保留。

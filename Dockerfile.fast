@@ -22,7 +22,7 @@ COPY healthcheck.sh /usr/local/bin/healthcheck.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh
 COPY subtitlehub /usr/local/bin/subtitlehub
 RUN chmod 0755 /usr/local/bin/subtitlehub
-ARG APP_VERSION=0.2.25
+ARG APP_VERSION=0.2.27
 LABEL org.opencontainers.image.title="SubtitleHub" \
       org.opencontainers.image.version="${APP_VERSION}"
 ENV TZ=Asia/Shanghai \

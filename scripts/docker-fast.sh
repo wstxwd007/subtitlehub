@@ -4,7 +4,7 @@ set -eu
 script_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 project_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 
-app_version=${APP_VERSION:-0.2.25}
+app_version=${APP_VERSION:-$(sh "$project_root/scripts/release-version.sh")}
 if [ "${IMAGE+x}" = x ]; then
   image=$IMAGE
   latest_image=${LATEST_IMAGE:-}

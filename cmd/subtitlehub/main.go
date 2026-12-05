@@ -2,6 +2,7 @@ package main
 
 import (
  "context"
+ _ "embed"
 	"encoding/json"
  "errors"
  "fmt"
@@ -23,9 +24,14 @@ import (
  "golang.org/x/term"
 )
 
-var version = "0.2.25"
+//go:embed VERSION
+var sourceVersion string
+
+// Release builds override version through the linker.
+var version string
 
 func main() {
+ if version == "" { version = strings.TrimSpace(sourceVersion) }
  if len(os.Args)>1 && os.Args[1]=="admin" {
   if err:=runAdminCommand(os.Args[2:]);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
   return

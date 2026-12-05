@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version as sourceVersion } from '../package.json';
   import { buildConfigUpdate, credentialEndpoints } from './config-update';
   import { onMount, tick } from 'svelte';
   import { mediaRefreshRetryDelay, normalizeArray, normalizeMediaItems, normalizeOverviewResponse } from './admin-state';
@@ -9,12 +10,10 @@
   import { DEFAULT_MINIMUM_SCORE, normalizeSearchResponse, settledSearchState, type SearchState } from './search-state';
   import { discActionsBlocked, discStatus, discDuration, embeddedSubtitleLabel } from './bluray.ts';
   import { matchEvidenceChips } from './match-evidence';
-	import { providerRuntimeSummary, providerTestNotice } from './provider-status';
+	import { providerTestNotice } from './provider-status';
   import {
-    readSidebarPreference,
     readStorageValue,
     safeLocalStorage,
-    writeSidebarPreference,
     writeStorageValue
   } from './sidebar-state';
   import {
@@ -27,124 +26,35 @@
     releaseFitStatusLabel,
     type MatchGrade,
     type CandidateGrade,
-    type ReleaseLevel,
     searchResultStatusLabel
   } from './search-results';
   import {
+    newestTasksFirst,
     normalizeDownloadRecords,
-    normalizeTaskRecords,
-    shortTaskTarget,
-    taskStatusLabel,
-    taskSummaryMetrics,
-    taskTargetPaths,
-    taskTypeLabel,
-    type TaskSummary
+    normalizeTaskRecords
   } from './task-records';
+  import { clampPage, parsePageSize, type PageSize } from './pagination';
+  import { dialogFade } from './motion';
+  import { applyViewPreferences, readViewPreferences, VIEW_PREFERENCES_KEY, writeViewPreferences, type ViewPreferences } from './display-preferences';
+  import { currentShellAlerts, serviceStatus } from './shell-status';
   import SubtitleManager from './SubtitleManager.svelte';
   import RenderBoundary from './RenderBoundary.svelte';
   import AuthGate from './AuthGate.svelte';
   import PasswordChange from './PasswordChange.svelte';
 
+  import type { ProviderStatus, Task, DownloadRecord, Overview, SearchResult, TaskStatusFilter, RecordFocus } from './workspace-model';
+  import { formatTime, hasTimestamp } from './presentation';
+  import AppShell from './components/AppShell.svelte';
+  import StatCard from './components/StatCard.svelte';
+  import ActionBar from './components/ActionBar.svelte';
+  import SplitView from './components/SplitView.svelte';
+  import OverviewPage from './pages/OverviewPage.svelte';
+  import SearchPage from './pages/SearchPage.svelte';
+  import TasksPage from './pages/TasksPage.svelte';
+  import SettingsPage from './pages/SettingsPage.svelte';
+
+  type SettingsCategory = 'providers' | 'scan' | 'account';
   type Section = 'overview' | 'search' | 'tasks' | 'settings';
-  type Theme = 'system' | 'light' | 'dark';
-
-  type Counter = {
-	scan_id?: string;
-    scanned_videos: number;
-    matched_subtitles: number;
-    downloaded: number;
-    failed: number;
-    skipped_existing: number;
-    last_scan_at?: string;
-  };
-
-  type ProviderStatus = {
-    id: string;
-    name: string;
-	kind: 'assrt' | 'opensubtitles' | 'subhd' | string;
-    enabled: boolean;
-    configured: boolean;
-	download_configured: boolean;
-    healthy: boolean;
-	state: 'healthy' | 'degraded' | 'unavailable' | 'unchecked' | 'unconfigured' | 'disabled';
-    message: string;
-	search_healthy: boolean;
-	search_message: string;
-	search_checked_at?: string;
-	download_healthy: boolean;
-	download_verified: boolean;
-	download_message: string;
-	download_checked_at?: string;
-	auth_healthy: boolean;
-	auth_verified: boolean;
-	auth_message: string;
-	auth_checked_at?: string;
-	link_healthy: boolean;
-	link_verified: boolean;
-	link_message: string;
-	link_checked_at?: string;
-	file_healthy: boolean;
-	file_verified: boolean;
-	file_message: string;
-	file_checked_at?: string;
-    checked_at?: string;
-	last_success_at?: string;
-	last_failure_at?: string;
-	failure_since?: string;
-	retry_at?: string;
-	consecutive_failures?: number;
-  };
-
-  type Task = {
-    identity_fit?: SearchResult['identity_fit'];
-    release_fit?: SearchResult['release_fit'];
-    match_grade_reasons?: string[];
-    id: string;
-    type: string;
-    status: string;
-    target: string;
-    message: string;
-    provider?: string;
-	provider_name_snapshot?: string;
-	provider_type?: string;
-    score?: number;
-    match_grade?: CandidateGrade;
-    release_fit_level?: ReleaseLevel;
-	occurrences?: number;
-	targets?: string[];
-	scan_id?: string;
-	category?: string;
-    summary?: TaskSummary;
-    started_at: string;
-    finished_at?: string;
-  };
-
-  type DownloadRecord = {
-    id: string;
-    file_id: number;
-    provider: string;
-	provider_name_snapshot?: string;
-	provider_type?: string;
-    name: string;
-    saved_path?: string;
-	video_path?: string;
-	score?: number;
-    match_grade?: CandidateGrade;
-    release_fit_level?: ReleaseLevel;
-	deleted_at?: string;
-    client: string;
-    created_at: string;
-  };
-
-  type Overview = {
-    version: string;
-	web_bundle?: string;
-    uptime_seconds: number;
-    scanning: boolean;
-    counters: Counter;
-    provider_status: ProviderStatus[];
-    recent_tasks: Task[];
-  };
 
   type Settings = {
     media_roots: string[];
@@ -212,47 +122,6 @@
 	username_configured?: boolean;
 	password?: string;
 	password_configured?: boolean;
-  };
-
-  type SearchResult = {
-    file_id: number;
-    provider: string;
-	provider_name?: string;
-	provider_type?: string;
-    title: string;
-    release: string;
-    file_name: string;
-    format: string;
-    language: string;
-    score: number;
-    score_reasons: string[];
-    match_grade?: CandidateGrade;
-    match_grade_reasons: string[];
-    release_fit_level?: ReleaseLevel;
-    trusted?: boolean;
-    machine_translated?: boolean;
-    ai_translated?: boolean;
-    hearing_impaired?: boolean;
-    rating: number;
-    download_count: number;
-    match_method?: string;
-    identity_fit?: {
-      title?: string;
-      title_strength?: string;
-      title_similarity?: number;
-      imdb?: string;
-      tmdb?: string;
-      year?: string;
-      season?: string;
-      episode?: string;
-      strong_conflict?: boolean;
-    };
-    release_fit?: {
-      source?: string;
-      resolution?: string;
-      release_group?: string;
-      edition?: string;
-    };
   };
 
   type MediaRootStatus = {
@@ -398,8 +267,6 @@
   };
 
   type SearchMode = 'library' | 'manual';
-	type TaskStatusFilter = 'all' | 'failed' | 'partial' | 'success' | 'running';
-	type RecordFocus = 'tasks' | 'downloads';
 	type MediaView = 'folders' | 'all';
 	type FolderPickerTarget = 'media' | 'manual';
 	type ProviderOrderPurpose = 'search' | 'download';
@@ -429,7 +296,7 @@
     { id: 'tasks', label: '任务记录' },
     { id: 'settings', label: '服务设置' }
   ];
-	const frontendVersion = import.meta.env.VITE_APP_VERSION || '0.2.24';
+	const frontendVersion = import.meta.env.VITE_APP_VERSION || sourceVersion;
 	const frontendBundle = (() => {
 		try {
 			const filename = new URL(import.meta.url).pathname.split('/').pop() || '';
@@ -440,13 +307,15 @@
 	})();
 
   let section: Section = 'overview';
-  let theme: Theme = 'system';
   const browserStorage = () => safeLocalStorage(typeof window !== 'undefined' ? window : null);
-  let sidebarCollapsed = readSidebarPreference(browserStorage());
-  let compactSidebarViewport = typeof window !== 'undefined'
-	? window.matchMedia('(min-width: 761px) and (max-width: 1280px)').matches
-	: false;
-  let sidebarMediaQuery: MediaQueryList | undefined;
+  let preferences = readViewPreferences(browserStorage());
+  if (typeof document !== 'undefined') applyViewPreferences(document.documentElement, preferences);
+  let settingsCategory: SettingsCategory = 'providers';
+  let selectedTask = '';
+  const taskPageSizeKey = 'subtitlehub-task-page-size';
+  let taskPage = 1;
+  let taskPageSize = parsePageSize(readStorageValue(browserStorage(), taskPageSizeKey));
+  let selectedDownload = '';
   let overview: Overview | null = null;
   let config: Config | null = null;
   let savedCredentialEndpoints: Record<string, string> = Object.create(null);
@@ -458,6 +327,13 @@
   let authenticated = false;
   let authError = '';
   let csrfToken = '';
+  let sessionGeneration = 0;
+  const pendingRequests = new Set<AbortController>();
+  let overviewRequest: Promise<void> | null = null;
+  let overviewCheckedAt: number | null = null;
+  let overviewExpired = false;
+  let savedConfigSnapshot = '';
+  let loggingOut = false;
   let passwordChangeOpen = false;
   $: if (section !== 'settings' || !authenticated) passwordChangeOpen = false;
   let overviewLoading = true;
@@ -554,8 +430,10 @@
 	let overviewPollingStopped = false;
 
   $: pageTitle = navigation.find((item) => item.id === section)?.label ?? 'SubtitleHub';
+  $: globalStatus = serviceStatus(overviewLoading, overviewCheckedAt, overviewError, scanning, overviewExpired);
+  $: globalAlerts = currentShellAlerts(overview?.provider_status ?? [], Boolean(mediaLibrary?.refresh?.error));
   $: shortVersion = `v${(overview?.version || frontendVersion).replace(/\.[0-9a-f]{40}$/i, '')}`;
-	$: effectiveSidebarCollapsed = sidebarCollapsed || compactSidebarViewport;
+
 	$: versionMismatch = Boolean(overview && (
 		overview.version !== frontendVersion ||
 		Boolean(frontendBundle && overview.web_bundle && frontendBundle !== overview.web_bundle)
@@ -574,7 +452,9 @@
 	$: scopedTasks = taskCurrentScan && overview?.counters.scan_id
 		? tasks.filter((task) => task.scan_id === overview?.counters.scan_id)
 		: tasks;
-	$: filteredTasks = scopedTasks.filter((task) => taskStatusFilter === 'all' || task.status === taskStatusFilter);
+	$: filteredTasks = newestTasksFirst(scopedTasks.filter((task) => taskStatusFilter === 'all' || task.status === taskStatusFilter));
+	$: taskPage = clampPage(taskPage, filteredTasks.length, taskPageSize);
+	$: visibleTasks = filteredTasks.slice((taskPage - 1) * taskPageSize, taskPage * taskPageSize);
 	$: failedTaskOccurrences = scopedTasks
 		.filter((task) => task.status === 'failed')
 		.reduce((count, task) => count + Math.max(1, task.occurrences || 0), 0);
@@ -609,30 +489,60 @@
 	);
 
   onMount(() => {
-    theme = (readStorageValue(browserStorage(), 'subtitlehub-theme') as Theme) || 'system';
-    applyTheme();
-	sidebarMediaQuery = window.matchMedia('(min-width: 761px) and (max-width: 1280px)');
-	const updateCompactSidebar = () => compactSidebarViewport = Boolean(sidebarMediaQuery?.matches);
-	updateCompactSidebar();
-	sidebarMediaQuery.addEventListener('change', updateCompactSidebar);
 	overviewPollingStopped = false;
 	mediaRefreshPollingStopped = false;
+	document.addEventListener('visibilitychange', handleVisibility);
+	window.addEventListener('storage', syncPreferences);
 	void initializeAuthentication();
 	return () => {
-		sidebarMediaQuery?.removeEventListener('change', updateCompactSidebar);
+		document.removeEventListener('visibilitychange', handleVisibility);
+		window.removeEventListener('storage', syncPreferences);
 		overviewPollingStopped = true;
 		mediaRefreshPollingStopped = true;
+		sessionGeneration++;
+		for (const request of pendingRequests) request.abort();
 		if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
 		if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
 		if (recentlyUpdatedTimer) window.clearTimeout(recentlyUpdatedTimer);
 	};
   });
 
+  function updatePreferences(value: ViewPreferences) {
+    preferences = value;
+    applyViewPreferences(document.documentElement, value);
+    writeViewPreferences(browserStorage(), value);
+  }
+
+  function syncPreferences(event: StorageEvent) {
+    if (event.key !== VIEW_PREFERENCES_KEY && event.key !== null) return;
+    preferences = readViewPreferences(browserStorage());
+    applyViewPreferences(document.documentElement, preferences);
+  }
+
+  function handleVisibility() {
+    if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+    if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
+    overviewPollTimer = undefined;
+    mediaRefreshPollTimer = undefined;
+    if (document.hidden || !authenticated) return;
+    overviewExpired = overviewCheckedAt !== null && Date.now() - overviewCheckedAt >= 45_000;
+    resumeOverview();
+    if (mediaLibrary?.refreshing || mediaRefreshPollFailures) scheduleMediaRefreshPoll(0);
+  }
+
+  function resumeOverview() {
+    const generation = sessionGeneration;
+    void refreshOverview().finally(() => {
+      if (generation === sessionGeneration) scheduleOverviewPoll();
+    });
+  }
 
   async function initializeAuthentication() {
+    const generation = sessionGeneration;
     try {
       const response = await fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' });
       const payload = await response.json();
+      if (generation !== sessionGeneration) return;
       if (!response.ok || payload.ok === false) throw new Error(payload.error || '无法读取认证状态');
       authInitialized = Boolean(payload.data?.initialized);
       authSetupAvailable = payload.data?.setup_available === true;
@@ -640,32 +550,37 @@
       csrfToken = typeof payload.data?.csrf_token === 'string' ? payload.data.csrf_token : '';
       authError = '';
     } catch (error) {
+      if (generation !== sessionGeneration) return;
       authError = error instanceof Error ? error.message : '认证服务不可用';
     } finally {
-      authReady = true;
+      if (generation === sessionGeneration) authReady = true;
     }
-    if (authenticated) void refreshOverview().finally(() => scheduleOverviewPoll());
+    if (authenticated) resumeOverview();
   }
 
   function handleAuthenticated(token: string) {
+    sessionGeneration++;
     overviewPollingStopped = false;
+    mediaRefreshPollingStopped = false;
     csrfToken = token;
     authenticated = true;
     authInitialized = true;
     authError = '';
-    void refreshOverview().finally(() => scheduleOverviewPoll());
+    resumeOverview();
   }
 
   async function logoutAdmin() {
+    if (!authenticated || loggingOut) return;
+    if ((hasUnsavedConfig() || Object.values(credentialDrafts).some(value => value.trim())) &&
+      !window.confirm('有未保存的设置或凭据草稿。退出登录会清除草稿，继续退出吗？')) return;
+    loggingOut = true;
     try {
-      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrfToken } });
+      await api('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      endSession();
+    } catch (error) {
+      if (authenticated) notify(messageOf(error), 'error');
     } finally {
-      overviewPollingStopped = true;
-      authenticated = false;
-      csrfToken = '';
-      overview = null;
-      overviewError = '';
-      if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+      loggingOut = false;
     }
   }
 
@@ -674,20 +589,77 @@
   }
 
   function passwordChanged() {
+    endSession();
+  }
+
+  function endSession() {
+    sessionGeneration++;
+    for (const request of pendingRequests) request.abort();
+    overviewRequest = null;
     passwordChangeOpen = false;
     overviewPollingStopped = true;
+    mediaRefreshPollingStopped = true;
     if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+    if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
+    if (recentlyUpdatedTimer) window.clearTimeout(recentlyUpdatedTimer);
+    overviewPollTimer = mediaRefreshPollTimer = undefined;
     authenticated = false;
     csrfToken = '';
     overview = null;
+    overviewCheckedAt = null;
+    overviewExpired = false;
+    overviewLoading = true;
     overviewError = '';
+    config = null;
+    configError = '';
+    savedConfigSnapshot = '';
+    savedCredentialEndpoints = Object.create(null);
+    providerCredentialStatuses = [];
+    credentialDrafts = {};
+    mediaRootsText = manualOnlyDirectoriesText = preferredLanguagesText = preferredFormatsText = '';
+    mediaLibrary = null;
+    mediaLoading = mediaLoaded = mediaRefreshPolling = false;
+    mediaFolderPath = mediaFilter = mediaError = '';
+    mediaPage = 1;
+    mediaNavID = recentlyUpdatedMediaPath = '';
+    mediaBusy = {};
+    mediaActionErrors = {};
+    manualTarget = manualReturnState = uploadReturnState = null;
+    searchQuery = searchError = '';
+    searchSeason = searchEpisode = undefined;
+    searchRequestSequence++;
+    searching = searchCompleted = false;
+    searchState = 'idle';
+    searchMode = 'library';
+    scanning = false;
+    searchResults = [];
+    providerErrors = {};
+    providerNames = {};
+    tasks = [];
+    downloads = [];
+    tasksLoaded = downloadsLoaded = false;
+    taskPage = 1;
+    selectedTask = selectedDownload = '';
+    folderPickerOpen = uploadOpen = subtitleManagerOpen = false;
+    folderPickerListing = null;
+    folderPickerSelected = [];
+    uploadTarget = null;
+    uploadFiles = [];
+    uploadResult = null;
+    subtitleManagerPaths = [];
+    toast = '';
+    section = 'overview';
+    settingsCategory = 'providers';
   }
 
 	function scheduleOverviewPoll(delay = scanning ? 2000 : 15000) {
-		if (overviewPollingStopped) return;
+		if (overviewPollingStopped || !authenticated || document.hidden) return;
 		if (overviewPollTimer) window.clearTimeout(overviewPollTimer);
+		const generation = sessionGeneration;
 		overviewPollTimer = window.setTimeout(async () => {
+			overviewPollTimer = undefined;
 			await refreshOverview();
+			if (!authenticated || document.hidden || generation !== sessionGeneration) return;
 			if (section === 'tasks') {
 				void loadTasks();
 				void loadDownloads();
@@ -697,7 +669,10 @@
 	}
 
   async function api<T>(url: string, options: RequestInit = {}, timeoutMs = 8000): Promise<T> {
+    const generation = sessionGeneration;
     const controller = new AbortController();
+    if (!authenticated) throw new Error('登录会话已结束');
+    pendingRequests.add(controller);
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
 	  const headers = new Headers(options.headers || {});
@@ -710,6 +685,8 @@
 		headers
       });
       const payload = await response.json().catch(() => ({ ok: false, error: '服务返回了无效响应' }));
+      if (generation !== sessionGeneration) throw new Error('登录会话已结束');
+      if (response.status === 401) endSession();
       if (!response.ok || payload.ok === false) {
         throw new Error(payload.error || '请求失败（HTTP ' + response.status + '）');
       }
@@ -720,6 +697,7 @@
       }
       throw error;
     } finally {
+      pendingRequests.delete(controller);
       window.clearTimeout(timeout);
     }
   }
@@ -732,19 +710,29 @@
     }).catch(() => undefined);
   }
 
-  async function refreshOverview() {
+  function refreshOverview(): Promise<void> {
+    if (!authenticated) return Promise.resolve();
+    if (overviewRequest) return overviewRequest;
+    const generation = sessionGeneration;
     overviewLoading = !overview;
-    try {
+    overviewRequest = (async () => { try {
       const payload = await api<unknown>('/api/admin/overview');
+      if (generation !== sessionGeneration) return;
       overview = normalizeOverviewResponse<ProviderStatus, Task>(payload);
       overview.recent_tasks = normalizeTaskRecords<Task>(overview.recent_tasks);
       overviewError = '';
+      overviewCheckedAt = Date.now();
+      overviewExpired = false;
       scanning = overview.scanning;
     } catch (error) {
-      overviewError = messageOf(error);
+      if (generation === sessionGeneration) overviewError = messageOf(error);
     } finally {
-      overviewLoading = false;
-    }
+      if (generation === sessionGeneration) {
+        overviewLoading = false;
+        overviewRequest = null;
+      }
+    } })();
+    return overviewRequest;
   }
 
   function normalizeConfigCollections(value: Config): Config {
@@ -914,6 +902,7 @@
       manualOnlyDirectoriesText = (config.settings.manual_only_directories || []).join('\n');
       preferredLanguagesText = config.settings.preferred_languages.join(', ');
       preferredFormatsText = config.settings.preferred_formats.join(', ');
+      savedConfigSnapshot = configSnapshot(config);
     } catch (error) {
       configError = messageOf(error);
     } finally {
@@ -992,16 +981,21 @@
 	}
 
 	function scheduleMediaRefreshPoll(delay = 1200) {
-		if (mediaRefreshPollingStopped) return;
+		if (mediaRefreshPollingStopped || !authenticated || document.hidden) return;
 		if (mediaRefreshPollTimer) window.clearTimeout(mediaRefreshPollTimer);
-		mediaRefreshPollTimer = window.setTimeout(() => void pollMediaRefresh(), delay);
+		mediaRefreshPollTimer = window.setTimeout(() => {
+			mediaRefreshPollTimer = undefined;
+			void pollMediaRefresh();
+		}, delay);
 	}
 
 	async function pollMediaRefresh() {
-		if (mediaRefreshPollingStopped || mediaRefreshPolling) return;
+		if (mediaRefreshPollingStopped || mediaRefreshPolling || !authenticated || document.hidden) return;
+		const generation = sessionGeneration;
 		mediaRefreshPolling = true;
 		try {
 			const status = await api<MediaRefreshStatus>('/api/admin/media/refresh', {}, 10000);
+			if (generation !== sessionGeneration) return;
 			if (mediaLibrary) mediaLibrary = { ...mediaLibrary, refreshing: status.running, refresh: status };
 			if (status.running) {
 				mediaRefreshPollFailures = 0;
@@ -1013,15 +1007,17 @@
 				return;
 			}
 			const loaded = await loadMedia(true);
+			if (generation !== sessionGeneration) return;
 			if (!loaded) throw new Error(mediaError || '媒体库刷新结果暂时不可用');
 			mediaRefreshPollFailures = 0;
 			if (status.phase === 'error') mediaError = status.error || '媒体目录刷新失败';
 		} catch (error) {
+			if (generation !== sessionGeneration) return;
 			mediaError = messageOf(error);
 			mediaRefreshPollFailures += 1;
 			scheduleMediaRefreshPoll(mediaRefreshRetryDelay(mediaRefreshPollFailures));
 		} finally {
-			mediaRefreshPolling = false;
+			if (generation === sessionGeneration) mediaRefreshPolling = false;
 		}
 	}
 
@@ -1344,6 +1340,28 @@
     }
   }
 
+  function configDraft(value: Config) {
+    return buildConfigUpdate({
+      ...value,
+      settings: {
+        ...value.settings,
+        media_roots: splitLines(mediaRootsText),
+        manual_only_directories: splitLines(manualOnlyDirectoriesText),
+        preferred_languages: splitValues(preferredLanguagesText),
+        preferred_formats: splitValues(preferredFormatsText)
+      }
+    });
+  }
+
+  function configSnapshot(value: Config) {
+    const { settings, providers } = configDraft(value);
+    return JSON.stringify({ settings, providers });
+  }
+
+  function hasUnsavedConfig() {
+    return Boolean(config && savedConfigSnapshot && configSnapshot(config) !== savedConfigSnapshot);
+  }
+
   async function saveConfig() {
     if (!config || saving || credentialSaving) return;
 	const invalidProviderName = (config.providers.custom || []).find((provider) => {
@@ -1355,12 +1373,8 @@
 		return;
 	}
     saving = true;
-    config.settings.media_roots = splitLines(mediaRootsText);
-    config.settings.manual_only_directories = splitLines(manualOnlyDirectoriesText);
-    config.settings.preferred_languages = splitValues(preferredLanguagesText);
-    config.settings.preferred_formats = splitValues(preferredFormatsText);
     try {
-      const configPayload = buildConfigUpdate(config);
+      const configPayload = configDraft(config);
       config = normalizeConfigCollections(await api<Config>('/api/admin/config', {
         method: 'PUT',
         body: JSON.stringify(configPayload)
@@ -1371,6 +1385,7 @@
       manualOnlyDirectoriesText = (config.settings.manual_only_directories || []).join('\n');
       preferredLanguagesText = config.settings.preferred_languages.join(', ');
       preferredFormatsText = config.settings.preferred_formats.join(', ');
+      savedConfigSnapshot = configSnapshot(config);
       notify('配置已保存并立即生效', 'success');
       await refreshOverview();
     } catch (error) {
@@ -1419,6 +1434,27 @@
 		}
 	}
 
+  function selectSection(id: string) {
+    const item = navigation.find((entry) => entry.id === id);
+    if (!item) return;
+    const changed = item.id !== section;
+    setSection(item.id);
+    if (changed) {
+      document.getElementById('main-content')?.scrollTo(0, 0);
+      void tick().then(() => document.getElementById('main-content')?.focus({ preventScroll: true }));
+    }
+  }
+
+  function openSettings(category: SettingsCategory) {
+    settingsCategory = category;
+    setSection('settings');
+    void tick().then(() => {
+      const content = document.getElementById('main-content');
+      content?.scrollTo(0, 0);
+      content?.focus({ preventScroll: true });
+    });
+  }
+
   function setSection(next: Section) {
     section = next;
     if (next === 'overview') void refreshOverview();
@@ -1427,10 +1463,23 @@
     if (next === 'settings') void loadConfig(Boolean(configError));
   }
 
-	function toggleSidebar() {
-		sidebarCollapsed = !sidebarCollapsed;
-		writeSidebarPreference(browserStorage(), sidebarCollapsed);
-	}
+  function setTaskScope(current: boolean) {
+    if (current === taskCurrentScan) return;
+    taskCurrentScan = current;
+    taskPage = 1;
+  }
+
+  function setTaskStatus(status: TaskStatusFilter) {
+    if (status === taskStatusFilter) return;
+    taskStatusFilter = status;
+    taskPage = 1;
+  }
+
+  function setTaskPageSize(size: PageSize) {
+    taskPageSize = size;
+    taskPage = 1;
+    writeStorageValue(browserStorage(), taskPageSizeKey, String(size));
+  }
 
 	async function openMetric(action: string) {
 		if (action === 'search') {
@@ -1440,27 +1489,17 @@
 		taskStatusFilter = action === 'failed' ? 'failed' : 'all';
 		recordFocus = action === 'downloads' ? 'downloads' : 'tasks';
 		taskCurrentScan = action !== 'downloads' && Boolean(overview?.counters.scan_id);
+		taskPage = 1;
 		setSection('tasks');
 		await tick();
-		document.getElementById(recordFocus === 'downloads' ? 'download-records' : 'task-records')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+		document.getElementById(recordFocus === 'downloads' ? 'download-records' : 'task-records')?.scrollIntoView({ block: 'start' });
 	}
-
-  function toggleTheme() {
-    theme = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
-    writeStorageValue(browserStorage(), 'subtitlehub-theme', theme);
-    applyTheme();
-  }
 
 	function reloadCurrentBundle() {
 		const url = new URL(window.location.href);
 		url.searchParams.set('_subtitlehub_reload', Date.now().toString());
 		window.location.replace(url.toString());
 	}
-
-  function applyTheme() {
-    if (theme === 'system') delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = theme;
-  }
 
   function splitLines(value: string) {
     return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
@@ -1869,59 +1908,11 @@
 		return providerNames[id] || (config ? configuredProviderRows(config).find((provider) => provider.id === id)?.name : '') || id;
 	}
 
-	function notApplicable(message?: string) {
-		return Boolean(message?.startsWith('不适用'));
-	}
-
-  function formatTime(value?: string) {
-    if (!value || value.startsWith('0001-')) return '尚未运行';
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: 'Asia/Shanghai',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    }).format(new Date(value));
-  }
-
-	function hasTimestamp(value?: string) {
-		return Boolean(value && !value.startsWith('0001-'));
-	}
-
-  function uptime(seconds: number) {
-    const days = Math.floor(seconds / 86400);
-    const hours = Math.floor((seconds % 86400) / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    return days ? days + ' 天 ' + hours + ' 小时' : hours ? hours + ' 小时 ' + minutes + ' 分' : minutes + ' 分钟';
-  }
-
-	function providerStateLabel(provider: ProviderStatus) {
-		return ({
-			healthy: '正常',
-			degraded: '部分异常',
-			unavailable: '暂时不可用',
-			unchecked: hasTimestamp(provider.checked_at) ? '待验证' : '未检测',
-			unconfigured: '未配置',
-			disabled: '停用'
-		} as Record<string, string>)[provider.state] || '未检测';
-	}
-
-  function themeLabel() {
-    return theme === 'system' ? '跟随系统' : theme === 'light' ? '浅色' : '深色';
-  }
 </script>
 
 <svelte:head>
   <title>{pageTitle} · SubtitleHub</title>
 </svelte:head>
-
-{#snippet taskMatchEvidence(task: Task)}
-  {#if task.match_grade}<div><b>匹配等级</b><p>{task.match_grade.toUpperCase()}</p></div>{:else if task.score}<div><b>历史评分</b><p>{task.score}</p></div>{/if}
-  {#if task.release_fit_level}<div><b>片源适配</b><p>{releaseFitStatusLabel(task.release_fit_level)}</p></div>{/if}
-  <div class="chips">{#each matchEvidenceChips(task) as chip}<span class="evidence-chip" class:positive={chip.tone === 'positive'} class:negative={chip.tone === 'negative'} class:warning={chip.tone === 'warning'}>{chip.label}</span>{/each}</div>
-  {#if task.match_grade_reasons?.length}<div><b>等级依据</b>{#each task.match_grade_reasons as reason}<p>{reason}</p>{/each}</div>{/if}
-{/snippet}
 
 {#snippet searchResultCard(result: SearchResult, rank: number)}
   <article class="result-card" class:low-confidence-card={searchResultConfidence(result, minimumMatchGrade, minimumScore) === "low"} class:identity-conflict-card={hasStrongIdentityConflict(result)}>
@@ -1972,7 +1963,7 @@
   </article>
 {/snippet}
 
-{#snippet navIcon(id: Section)}
+{#snippet navIcon(id: string)}
   <svg class="navigation-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
     {#if id === 'overview'}<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
     {:else if id === 'search'}<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>
@@ -1997,70 +1988,20 @@
   </svg>
 {/snippet}
 
-<div class="app-shell" class:sidebar-collapsed={effectiveSidebarCollapsed}>
-  <aside id="app-sidebar" class="sidebar" class:collapsed={effectiveSidebarCollapsed}>
-    <div class="brand">
-      <div class="brand-mark">S</div>
-      <div class="brand-copy">
-        <strong>SubtitleHub</strong>
-        <small>个人字幕服务</small>
-      </div>
-    </div>
-	<button
-		class="sidebar-toggle"
-		type="button"
-		aria-label={effectiveSidebarCollapsed ? '展开侧栏' : '折叠侧栏'}
-		aria-controls="app-sidebar"
-		aria-expanded={!effectiveSidebarCollapsed}
-		title={compactSidebarViewport ? '当前窗口宽度下自动使用紧凑侧栏' : effectiveSidebarCollapsed ? '展开侧栏' : '折叠侧栏'}
-		disabled={compactSidebarViewport}
-		on:click={toggleSidebar}
-	>
-		<span aria-hidden="true">{effectiveSidebarCollapsed ? '›' : '‹'}</span>
-	</button>
-
-    <nav aria-label="主要导航">
-      {#each navigation as item}
-        <button
-			class:active={section === item.id}
-			aria-current={section === item.id ? 'page' : undefined}
-			aria-label={item.label}
-			data-label={item.label}
-			on:click={() => setSection(item.id)}
-		>
-          <span class="nav-icon">{@render navIcon(item.id)}</span>
-		  <span class="nav-label">{item.label}</span>
-        </button>
-      {/each}
-    </nav>
-
-    <div class="sidebar-status" title={overview ? '服务运行中 · ' + versionLabel : '正在连接'}>
-      <div class="status-line">
-        <span class:online={overview} class="status-dot"></span>
-		<span class="sidebar-status-label">{overview ? '服务运行中' : '正在连接'}</span>
-      </div>
-		<div class="version sidebar-version" title={versionLabel}>{shortVersion} · 北京时间</div>
-    </div>
-  </aside>
-
-  <main>
-    <header class="topbar">
-      <div class="topbar-title" aria-label="SubtitleHub 版本信息">
-        <div class="topbar-brand-mark" aria-hidden="true">S</div>
-        <div class="topbar-brand-name">SubtitleHub</div>
-        <span class:warning={versionMismatch} class="topbar-version" title={versionLabel}>{shortVersion}</span>
-      </div>
-      <div class="top-actions">
-        <button class="icon-button" type="button" aria-label={'切换主题，当前：' + themeLabel()} title={'主题：' + themeLabel()} on:click={toggleTheme}>
-          <svg class="navigation-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            {#if theme === 'dark'}<path d="M20.5 14.5A8.7 8.7 0 0 1 9.5 3.5a9 9 0 1 0 11 11z"/>
-            {:else if theme === 'light'}<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/>
-            {:else}<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>{/if}
-          </svg>
-        </button>
-      </div>
-    </header>
-
+{#if authenticated}
+<AppShell {navigation} {section} icon={navIcon} onSelect={selectSection} {versionLabel} {shortVersion} {versionMismatch}
+  inert={false} {preferences} onPreferences={updatePreferences} controls={{
+    status: globalStatus,
+    checkedAt: overviewCheckedAt === null ? '' : formatTime(new Date(overviewCheckedAt).toISOString()),
+    alerts: globalAlerts,
+    diagnostics: { frontendVersion, frontendBundle, serverVersion: overview?.version, serverBundle: overview?.web_bundle },
+    onOverview: () => selectSection('overview'),
+    onNotice: target => target === 'providers' ? openSettings('providers') : selectSection('search'),
+    onAccount: () => openSettings('account'),
+    onPassword: () => { openSettings('account'); changeAdminPassword(); },
+    onLogout: logoutAdmin
+  }}>
+  {#snippet notice()}
 	{#if versionMismatch && overview}
 	  <section class="version-mismatch" role="alert">
 		<div>
@@ -2073,151 +2014,17 @@
 		<button class="button secondary" on:click={reloadCurrentBundle}>重新载入</button>
 	  </section>
 	{/if}
-
-    <div class="content">
+  {/snippet}
+  {#snippet children()}
       {#if section === 'overview'}
-        <section class="page-intro workspace-intro">
-          <div><h1>{pageTitle}</h1><p>查看服务状态、字幕扫描、下载与字幕源运行情况。</p></div>
-        </section>
-        {#if overviewLoading && !overview}
-          <div class="loading-grid" aria-label="正在加载运行概览">
-            <div></div><div></div><div></div><div></div>
-          </div>
-        {:else if overview}
-          {#if overviewError}
-            <div class="inline-error page-error">
-              <span>概览刷新失败，当前显示上次成功数据：{overviewError}</span>
-              <button on:click={refreshOverview}>重试</button>
-            </div>
-          {/if}
-        <section class="hero" aria-label="服务运行状态">
-          <div class="hero-status">
-            <span class="hero-kicker">NAS 字幕管理</span>
-			<div class="hero-status-title">
-			  <span class:active={overview.scanning} class="hero-status-dot"></span>
-			  <h2>{overview.scanning ? '正在扫描媒体库' : '服务运行中'}</h2>
-			</div>
-          </div>
-          <div class="hero-meta">
-			<span><small>运行时长</small><strong>{uptime(overview.uptime_seconds)}</strong></span>
-			<span><small>{overview.scanning ? '本次扫描开始' : '上次扫描'}</small><strong>{formatTime(overview.counters.last_scan_at)}</strong></span>
-          </div>
-          <div class="hero-actions">{@render scanButton(false)}</div>
-        </section>
-
-        <section class="metric-grid">
-          {#each metrics as metric}
-            <button class="metric-card {metric.tone}" on:click={() => openMetric(metric.action)}>
-              <span class="metric-symbol">{@render metricIcon(metric.tone)}</span>
-              <span class="metric-label">{metric.label}</span>
-              <strong>{metric.value}</strong>
-              <small>{metric.hint} <b>→</b></small>
-            </button>
-          {/each}
-        </section>
-
-        <section class="panel">
-            <div class="panel-heading">
-              <div>
-                <span class="section-tag">PROVIDERS</span>
-                <h3>字幕源状态</h3>
-              </div>
-				<div class="panel-heading-actions">
-					<button class="text-button" disabled={testingProviders} on:click={testProviders}>{testingProviders ? '检测中…' : '检测全部'}</button>
-					<button class="text-button" on:click={() => setSection('settings')}>管理字幕源 →</button>
-				</div>
-            </div>
-            <div class="provider-list">
-              {#each overview.provider_status as provider}
-				{@const runtimeSummary = providerRuntimeSummary(provider)}
-                <div class="provider-row">
-                  <div class="provider-icon">{provider.kind === 'subhd' ? 'S' : provider.kind === 'assrt' ? '射' : 'O'}</div>
-                  <div class="provider-name">
-                    <strong>{provider.name}</strong>
-					<small class="provider-summary">{provider.message}{hasTimestamp(provider.checked_at) ? ' · ' + formatTime(provider.checked_at) : ''}</small>
-					{#if runtimeSummary}<small class="provider-runtime-summary">{runtimeSummary}</small>{/if}
-					<div class="provider-capabilities">
-						<span class:ok={hasTimestamp(provider.search_checked_at) && provider.search_healthy} class:bad={hasTimestamp(provider.search_checked_at) && !provider.search_healthy}>
-							搜索：{provider.search_message || '待检测'}
-						</span>
-						<span class:ok={provider.auth_verified && provider.auth_healthy} class:bad={provider.auth_verified && !provider.auth_healthy} class:missing={!provider.auth_verified && !notApplicable(provider.auth_message)} class:not-applicable={notApplicable(provider.auth_message)}>
-							鉴权：{provider.auth_message || '待检测'}
-						</span>
-						<span class:ok={provider.link_verified && provider.link_healthy} class:bad={provider.link_verified && !provider.link_healthy} class:missing={!provider.link_verified && !notApplicable(provider.link_message)} class:not-applicable={notApplicable(provider.link_message)}>
-							下载链接：{provider.link_message || '待验证'}
-						</span>
-						<span class:ok={provider.file_verified && provider.file_healthy} class:bad={provider.file_verified && !provider.file_healthy} class:missing={!provider.file_verified && !notApplicable(provider.file_message)} class:not-applicable={notApplicable(provider.file_message)}>
-							文件获取：{provider.file_message || '待验证'}
-						</span>
-					</div>
-				  </div>
-				  <span class="health-pill {provider.state || 'unchecked'}">
-					{providerStateLabel(provider)}
-				  </span>
-                </div>
-              {/each}
-            </div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-heading">
-            <div>
-              <span class="section-tag">ACTIVITY</span>
-              <h3>最近任务</h3>
-            </div>
-            <button class="text-button" on:click={() => setSection('tasks')}>查看全部 →</button>
-          </div>
-          {#if overview.recent_tasks.length}
-            <div class="activity-list">
-              {#each overview.recent_tasks as task}
-                <div class="activity-row">
-                  <span class="task-state {task.status}"></span>
-                  <div>
-                    <strong>{taskTypeLabel(task.type)}</strong>
-					<small>{task.message}{(task.occurrences || 1) > 1 ? ' · 影响 ' + task.occurrences + ' 个视频' : ''}</small>
-                  </div>
-                  <span class="activity-target" title={task.target}>{task.target || '—'}</span>
-                  <time>{formatTime(task.started_at)}</time>
-                </div>
-              {/each}
-            </div>
-          {:else}
-            <div class="empty-state"><b>暂无任务</b><span>在运行概览点击“立即扫描”后，字幕扫描与处理记录会显示在这里；刷新媒体目录只更新索引。</span></div>
-          {/if}
-        </section>
-        {:else}
-          <section class="load-error panel">
-            <div class="error-symbol">!</div>
-            <h2>运行概览加载失败</h2>
-            <p>{overviewError || '暂时无法连接 SubtitleHub 管理接口。'}</p>
-            <button class="button primary" on:click={refreshOverview}>重新加载概览</button>
-          </section>
-        {/if}
+        <OverviewPage title={pageTitle} {overview} loading={overviewLoading} error={overviewError} {metrics} icon={metricIcon} onMetric={openMetric} onRetry={refreshOverview}
+          {testingProviders} onTestProviders={testProviders} onOpenProviders={() => openSettings('providers')} onOpenTasks={() => selectSection('tasks')}>
+          {#snippet scan()}{@render scanButton(false)}{/snippet}
+        </OverviewPage>
       {:else if section === 'search'}
         {#if searchMode === 'library'}
-          <section class="page-intro workspace-intro">
-            <div><h1>{pageTitle}</h1><p>媒体字幕库 · 浏览媒体文件、搜索字幕与管理已有字幕。</p></div>
-          </section>
-          <section class="panel media-command-panel" aria-label="媒体字幕库操作">
-            <div class="panel-heading media-command-heading"><div><h3>媒体字幕库</h3><small>电影单片显示，电视剧与动漫按整部剧折叠汇总。</small></div></div>
-			<div class="page-actions media-command-actions">
-              <div class="command-group" role="group" aria-label="视图与字幕管理">
-			  <div class="media-view-switch" aria-label="媒体显示方式">
-				<button class:active={mediaView === 'folders'} on:click={() => setMediaView('folders')}>按文件夹</button>
-				<button class:active={mediaView === 'all'} on:click={() => setMediaView('all')}>全部媒体</button>
-			  </div>
-			  <button class="button secondary" on:click={() => openManualSearch()}>手动搜索</button>
-			  <button class="button secondary" disabled={!mediaPageModel.scopeItems.some(item => !discActionsBlocked(item))} on:click={() => openSubtitleManager(mediaPageModel.scopeItems, `管理“${mediaPageModel.scopeLabel}”的字幕`)}>批量字幕管理</button>
-			  </div>
-              <div class="command-group index-command-group" role="group" aria-label="媒体索引与字幕扫描">
-              <button class="button secondary" disabled={mediaRefreshStarting || mediaLibrary?.refreshing} on:click={() => startMediaRefresh(false)}>
-				{mediaLibrary?.refreshing ? '后台刷新中…' : mediaRefreshStarting ? '启动中…' : '刷新变更'}
-			  </button>
-			  <button class="text-button" disabled={mediaRefreshStarting || mediaLibrary?.refreshing} on:click={() => startMediaRefresh(true)}>完整重建</button>
-              {@render scanButton(true)}
-              </div>
-            </div>
-          </section>
+          <SearchPage title={pageTitle}>
+            {#snippet actions()}<button class="button primary" type="button" on:click={() => openManualSearch()}>手动搜索</button>{/snippet}
 
 		  {#if mediaLibrary?.refreshing || mediaLibrary?.refresh?.running}
 			<section class="media-refresh-banner" aria-live="polite">
@@ -2230,21 +2037,22 @@
 		  {/if}
 
           {#if mediaLibrary}
-            <section class="media-summary">
-              <div><span>视频总数</span><strong>{mediaPageModel.stats.total}</strong><small>{mediaPageModel.scopeLabel}</small></div>
-			  <div class="green"><span>{embeddedCoverageKnown ? '有中文字幕' : '已有外挂中文'}</span><strong>{embeddedCoverageKnown ? mediaPageModel.stats.withChineseCoverage : mediaPageModel.stats.withChinese}</strong><small>{embeddedCoverageKnown ? `外挂 ${mediaPageModel.stats.withChinese} · 内嵌 ${mediaPageModel.stats.embeddedChinese}（可能重叠）` : `仅统计外挂 · ${mediaPageModel.scopeLabel}`}</small></div>
-			  <div class="amber"><span>{missingChineseLabel}</span><strong>{mediaPageModel.stats.missingChinese}</strong><small>{missingChineseHint} · {mediaPageModel.scopeLabel}</small></div>
-			  <div title="定时扫描只会自动处理这个范围"><span>自动搜索范围</span><strong>{mediaPageModel.stats.autoEligible}</strong><small>{mediaPageModel.stats.manualOnly} 个仅手动 · {mediaPageModel.stats.ignored} 个已忽略</small></div>
+            <section class="stat-grid library-stats" aria-label="媒体库统计">
+              <StatCard label="视频总数" value={mediaPageModel.stats.total} hint={mediaPageModel.scopeLabel} />
+              <StatCard tone="green" label={embeddedCoverageKnown ? '有中文字幕' : '已有外挂中文'} value={embeddedCoverageKnown ? mediaPageModel.stats.withChineseCoverage : mediaPageModel.stats.withChinese}
+                hint={embeddedCoverageKnown ? '外挂 ' + mediaPageModel.stats.withChinese + ' · 内嵌 ' + mediaPageModel.stats.embeddedChinese + '（可能重叠）' : mediaPageModel.scopeLabel} />
+              <StatCard tone="amber" label={missingChineseLabel} value={mediaPageModel.stats.missingChinese} hint={missingChineseHint + ' · ' + mediaPageModel.scopeLabel} />
+              <StatCard label="自动搜索范围" value={mediaPageModel.stats.autoEligible} hint={mediaPageModel.stats.manualOnly + ' 个仅手动 · ' + mediaPageModel.stats.ignored + ' 个已忽略'} />
             </section>
 			{#if mediaLibrary.embedded_detection_error}
-			  <div class="inline-warning"><span>当前只按外挂中文字幕统计；内嵌检测不可用：{mediaLibrary.embedded_detection_error}</span><button on:click={() => setSection('settings')}>检查设置</button></div>
+			  <div class="inline-warning"><span>当前只按外挂中文字幕统计；内嵌检测不可用：{mediaLibrary.embedded_detection_error}</span><button on:click={() => openSettings('scan')}>检查设置</button></div>
 			{:else if !mediaLibrary.embedded_detection_enabled}
-			  <div class="inline-warning"><span>内嵌中文字幕识别未开启，因此“缺外挂中文”不代表视频一定没有中文字幕。</span><button on:click={() => setSection('settings')}>开启检测</button></div>
+			  <div class="inline-warning"><span>内嵌中文字幕识别未开启，因此“缺外挂中文”不代表视频一定没有中文字幕。</span><button on:click={() => openSettings('scan')}>开启检测</button></div>
 			{/if}
             {#each mediaLibrary.roots.filter((root) => !root.available || root.error) as root}
               <div class="inline-error page-error">
                 <span>媒体目录 <code>{root.path}</code> 读取异常：{root.error || '目录不可用'}</span>
-                <button on:click={() => setSection('settings')}>检查设置</button>
+                <button on:click={() => openSettings('scan')}>检查设置</button>
               </div>
             {/each}
             {#if mediaLibrary.truncated}
@@ -2252,7 +2060,24 @@
             {/if}
           {/if}
 
-          <section class="panel media-library-panel">
+          <section class="panel media-library-panel" aria-label="媒体字幕库">
+            <header class="panel-heading"><h2>媒体字幕库</h2></header>
+            <div class="library-actions">
+              <ActionBar label="视图与字幕管理">
+                <div class="media-view-switch" aria-label="媒体显示方式">
+				<button aria-pressed={mediaView === 'folders'} class:active={mediaView === 'folders'} on:click={() => setMediaView('folders')}>按文件夹</button>
+				<button aria-pressed={mediaView === 'all'} class:active={mediaView === 'all'} on:click={() => setMediaView('all')}>全部媒体</button>
+			  </div>
+                <button class="button secondary" disabled={!mediaPageModel.scopeItems.some(item => !discActionsBlocked(item))} on:click={() => openSubtitleManager(mediaPageModel.scopeItems, `管理“${mediaPageModel.scopeLabel}”的字幕`)}>批量字幕管理</button>
+              </ActionBar>
+              <ActionBar label="媒体索引与字幕扫描">
+                <button class="button secondary" disabled={mediaRefreshStarting || mediaLibrary?.refreshing} on:click={() => startMediaRefresh(false)}>
+				{mediaLibrary?.refreshing ? '后台刷新中…' : mediaRefreshStarting ? '启动中…' : '刷新变更'}
+			  </button>
+                {@render scanButton(true)}
+                <details class="library-maintenance"><summary>索引维护</summary><div><button class="text-button" disabled={mediaRefreshStarting || mediaLibrary?.refreshing} on:click={() => startMediaRefresh(true)}>完整重建</button></div></details>
+              </ActionBar>
+            </div>
             <div class="media-toolbar">
               <label class="media-filter-input">
                 <span>筛选视频或字幕文件</span>
@@ -2262,13 +2087,13 @@
 				<small class="media-filter-result">{mediaStatusLabel(mediaStatus)} · 当前条件命中 {mediaPageModel.filteredVideoCount} 个视频</small>
 				{#key mediaPageModel.counterKey}
 				  <div class="media-status-filter" aria-label="字幕状态筛选">
-                    <button class:active={mediaStatus === 'missing'} on:click={() => setMediaStatus('missing')}>{missingChineseLabel} {mediaPageModel.stats.missingChinese}</button>
-                    <button class:active={mediaStatus === 'chinese'} on:click={() => setMediaStatus('chinese')}>已有外挂中文 {mediaPageModel.stats.withChinese}</button>
-				    <button class:active={mediaStatus === 'embedded'} disabled={!embeddedCoverageKnown} title={embeddedCoverageKnown ? '筛选有可选择内嵌中文字幕的视频' : '内嵌字幕尚未检测'} on:click={() => setMediaStatus('embedded')}>内嵌中文 {embeddedCoverageKnown ? mediaPageModel.stats.embeddedChinese : '未检测'}</button>
-                    <button class:active={mediaStatus === 'subtitle'} on:click={() => setMediaStatus('subtitle')}>有字幕 {mediaPageModel.stats.withSubtitle}</button>
-                    <button class:active={mediaStatus === 'manual'} on:click={() => setMediaStatus('manual')}>仅手动 {mediaPageModel.stats.manualOnly}</button>
-				    <button class:active={mediaStatus === 'ignored'} on:click={() => setMediaStatus('ignored')}>已忽略 {mediaPageModel.stats.ignored}</button>
-				    <button class:active={mediaStatus === 'all'} on:click={() => setMediaStatus('all')}>全部 {mediaPageModel.stats.total}</button>
+                    <button aria-pressed={mediaStatus === 'missing'} class:active={mediaStatus === 'missing'} on:click={() => setMediaStatus('missing')}>{missingChineseLabel} {mediaPageModel.stats.missingChinese}</button>
+                    <button aria-pressed={mediaStatus === 'chinese'} class:active={mediaStatus === 'chinese'} on:click={() => setMediaStatus('chinese')}>已有外挂中文 {mediaPageModel.stats.withChinese}</button>
+				    <button aria-pressed={mediaStatus === 'embedded'} class:active={mediaStatus === 'embedded'} disabled={!embeddedCoverageKnown} title={embeddedCoverageKnown ? '筛选有可选择内嵌中文字幕的视频' : '内嵌字幕尚未检测'} on:click={() => setMediaStatus('embedded')}>内嵌中文 {embeddedCoverageKnown ? mediaPageModel.stats.embeddedChinese : '未检测'}</button>
+                    <button aria-pressed={mediaStatus === 'subtitle'} class:active={mediaStatus === 'subtitle'} on:click={() => setMediaStatus('subtitle')}>有字幕 {mediaPageModel.stats.withSubtitle}</button>
+                    <button aria-pressed={mediaStatus === 'manual'} class:active={mediaStatus === 'manual'} on:click={() => setMediaStatus('manual')}>仅手动 {mediaPageModel.stats.manualOnly}</button>
+				    <button aria-pressed={mediaStatus === 'ignored'} class:active={mediaStatus === 'ignored'} on:click={() => setMediaStatus('ignored')}>已忽略 {mediaPageModel.stats.ignored}</button>
+				    <button aria-pressed={mediaStatus === 'all'} class:active={mediaStatus === 'all'} on:click={() => setMediaStatus('all')}>全部 {mediaPageModel.stats.total}</button>
 				  </div>
 				{/key}
 			  </div>
@@ -2293,6 +2118,7 @@
               </div>
 			{:else if mediaLibrary}
 			  {#key mediaPageModel.resultKey}
+              {#snippet folderBrowser()}
 			  {#if mediaView === 'folders'}
 				<div class="media-folder-browser">
 				  <nav class="media-breadcrumbs" aria-label="媒体目录路径">
@@ -2327,6 +2153,8 @@
 				  {/if}
 				</div>
 			  {/if}
+              {/snippet}
+              {#snippet mediaResults()}
 			  {#if mediaPageModel.groups.length}
 			  <div class="media-directory-list" class:folder-leaf-list={mediaView === 'folders'} data-media-nav-id={mediaNavID}>
 				{#each mediaPageModel.groups as group (group.key)}
@@ -2472,7 +2300,7 @@
 				  {/if}
 				  {#if !mediaPageModel.groups.length && (mediaView === 'all' || !mediaPageModel.folders.length)}
 					<div class="empty-state large filtered-empty">
-					  {#if mediaLibrary.total_videos}
+					  {#if mediaLibrary?.total_videos}
 						<b>当前文件夹没有符合筛选条件的视频</b>
 						<span>媒体目录仍然有效；刚下载字幕的项目会从“{missingChineseLabel}”中移出。</span>
 						<div class="empty-state-actions">
@@ -2494,7 +2322,14 @@
                   <button disabled={mediaPageModel.page >= mediaPageModel.pageCount} on:click={() => mediaPage = mediaPageModel.page + 1}>下一页</button>
                 </div>
               {/if}
-			  {/key}
+			  {/snippet}
+              {#if mediaView === 'folders' && mediaPageModel.folders.length && mediaPageModel.groups.length}
+                <SplitView variant="media" leading={folderBrowser}>{@render mediaResults()}</SplitView>
+              {:else}
+                {@render folderBrowser()}
+                {@render mediaResults()}
+              {/if}
+              {/key}
 			  {:else}
 			    <div class="empty-state large">
 			      <b>等待读取媒体目录</b>
@@ -2502,14 +2337,10 @@
 			    </div>
             {/if}
           </section>
+          </SearchPage>
         {:else}
-          <section class="page-intro workspace-intro">
-            <div>
-              <h1>{manualTarget ? '为指定视频选择字幕' : '手动字幕搜索'}</h1>
-              <p>{manualTarget ? '搜索结果可直接保存到视频旁边。' : '用于临时搜索或排查字幕源，结果按匹配度自动排序。'}</p>
-            </div>
-            <button class="button secondary" on:click={openMediaLibrary}>返回媒体库</button>
-          </section>
+          <SearchPage title={manualTarget ? '为指定视频选择字幕' : '手动字幕搜索'} description={manualTarget ? '搜索结果可直接保存到视频旁边。' : ''}>
+            {#snippet actions()}<button class="button secondary" type="button" on:click={openMediaLibrary}>返回媒体库</button>{/snippet}
           {#if manualTarget}
             <div class="manual-target">
               <span>目标视频</span>
@@ -2593,174 +2424,20 @@
 		  {:else}
             <div class="empty-state large"><b>等待搜索</b><span>输入片名后再访问字幕源，避免无意义地消耗上游请求配额。</span></div>
           {/if}
+          </SearchPage>
         {/if}
       {:else if section === 'tasks'}
-        <section class="page-intro workspace-intro">
-          <div>
-            <h1>{pageTitle}</h1>
-            <p>所有时间均按北京时间显示；失败记录保留具体错误，方便定位字幕源或目录权限问题。</p>
-          </div>
-          <button class="button secondary" disabled={tasksLoading || downloadsLoading} on:click={refreshRecords}>
-            {tasksLoading || downloadsLoading ? '刷新中…' : '刷新记录'}
-          </button>
-        </section>
-		<section class="panel" id="task-records" class:record-focus={recordFocus === 'tasks'}>
-          <div class="panel-heading">
-			<div><h3>任务记录</h3><small>每个处理失败的视频保留一条记录，可与概览卡逐条核对。</small></div>
-			<span class="count-badge">{filteredTasks.length} 条{taskStatusFilter === 'failed' ? ' · ' + failedTaskOccurrences + ' 个视频' : ''}</span>
-		  </div>
-		  <div class="task-filter-bar" aria-label="任务记录筛选">
-			<div class="task-filter-group"><span>时间范围：</span><button class:active={taskCurrentScan} disabled={!overview?.counters.scan_id} on:click={() => taskCurrentScan = !taskCurrentScan}>{taskCurrentScan ? '最近一次扫描' : '全部历史'}</button></div>
-			<div class="task-status-filter" aria-label="任务状态筛选">
-			  <button class:active={taskStatusFilter === 'all'} on:click={() => taskStatusFilter = 'all'}>全部 {taskStatusCounts.all}</button>
-			  <button class:active={taskStatusFilter === 'failed'} on:click={() => taskStatusFilter = 'failed'}>失败 {failedTaskOccurrences}</button>
-			  <button class:active={taskStatusFilter === 'partial'} on:click={() => taskStatusFilter = 'partial'}>部分完成 {taskStatusCounts.partial}</button>
-			  <button class:active={taskStatusFilter === 'success'} on:click={() => taskStatusFilter = 'success'}>成功 {taskStatusCounts.success}</button>
-			  <button class:active={taskStatusFilter === 'running'} on:click={() => taskStatusFilter = 'running'}>进行中 {taskStatusCounts.running}</button>
-			</div>
-		  </div>
-		  {#if taskStatusFilter === 'failed' && failedTaskOccurrences > 0}
-			<p class="record-scope-note">{taskCurrentScan ? '本次扫描' : '当前范围'}共 {failedTaskOccurrences} 个视频处理失败，当前列出 {filteredTasks.length} 条记录；合并记录会用 ×N 标明影响数量。</p>
-		  {/if}
-          {#if tasksError}
-            <div class="inline-error"><span>{tasksError}</span><button on:click={loadTasks}>重试</button></div>
-          {/if}
-          {#if tasksLoading && !tasksLoaded}
-            <div class="panel-loader" aria-label="正在加载任务记录"><span></span><span></span><span></span></div>
-          {:else if tasksError && !tasksLoaded}
-            <div class="empty-state"><b>任务记录暂时不可用</b><span>这不会影响字幕搜索和服务设置。</span></div>
-          {:else if filteredTasks.length}
-            <div class="table-wrap record-table">
-              <table>
-				<thead><tr><th>状态</th><th>类型</th><th>来源</th><th>目标</th><th>结果</th><th>时间</th></tr></thead>
-                <tbody>
-				  {#each filteredTasks as task}
-                    <tr>
-					  <td><span class="status-label {task.status}">{taskStatusLabel(task.status)}{(task.occurrences || 1) > 1 ? ' ×' + task.occurrences : ''}</span></td>
-                      <td>{taskTypeLabel(task.type)}</td>
-					  <td>{task.provider_name_snapshot || task.provider || '—'}</td>
-					  <td class="path-cell" title={task.target}>
-						<span>{shortTaskTarget(task)}</span>
-						{#if (task.occurrences || 1) > 1}
-						  <details class="task-targets"><summary>查看 {task.occurrences} 个受影响视频</summary>
-							{#each task.targets || [] as target}<code>{target}</code>{/each}
-							{#if (task.occurrences || 0) > (task.targets || []).length}<small>其余文件未展开保存，数量已计入统计。</small>{/if}
-						  </details>
-						{/if}
-					  </td>
-                      <td class="task-result-cell">{task.message}{#if task.match_grade || task.score}<details class="record-details"><summary>匹配证据</summary>{@render taskMatchEvidence(task)}</details>{/if}</td>
-                      <td>{formatTime(task.started_at)}</td>
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
-			<div class="record-card-list task-card-list">
-			  {#each filteredTasks as task (task.id)}
-				<RenderBoundary section="task" entityId={task.id} onError={reportRenderError}>
-				<article class="record-card">
-				  <header class="record-card-heading">
-					<div><h4>{taskTypeLabel(task.type)}</h4>{#if task.provider_name_snapshot || task.provider}<small>来源：{task.provider_name_snapshot || task.provider}</small>{/if}</div>
-					<time>{formatTime(task.started_at)}</time>
-				  </header>
-				  <div class="record-card-status"><span class="status-label {task.status}">{taskStatusLabel(task.status)}{(task.occurrences || 1) > 1 ? ' ×' + task.occurrences : ''}</span></div>
-				  <strong class="record-primary-target">{shortTaskTarget(task)}</strong>
-				  {#if taskSummaryMetrics(task.type, task.summary).length}
-					<div class="task-summary-grid">
-					  {#each taskSummaryMetrics(task.type, task.summary) as metric}
-						<span><b>{metric.value}</b>{metric.label}</span>
-					  {/each}
-					</div>
-				  {:else}
-					<p class="record-card-message">{task.message}</p>
-				  {/if}
-				  <details class="record-details">
-					<summary>查看详情</summary>
-					<div><b>结果</b><p>{task.message}</p></div>
-					{@render taskMatchEvidence(task)}
-                    {#if taskTargetPaths(task).length}<div><b>{task.type === 'scan' ? '媒体目录' : '目标路径'}</b>{#each taskTargetPaths(task) as target}<code>{target}</code>{/each}</div>{/if}
-				  </details>
-				</article>
-				</RenderBoundary>
-			  {/each}
-			</div>
-		  {:else if scopedTasks.length}
-			<div class="empty-state"><b>当前筛选没有任务记录</b><span>切换状态筛选可查看其他记录。</span></div>
-		  {:else}
-			<div class="empty-state"><b>暂无任务记录</b><span>尚未执行字幕扫描。刷新媒体目录只更新索引；在运行概览点击“立即扫描”后会生成任务记录。</span></div>
-          {/if}
-        </section>
-		<section class="panel" id="download-records" class:record-focus={recordFocus === 'downloads'}>
-          <div class="panel-heading"><h3>下载记录</h3><span class="count-badge">{downloads.length}</span></div>
-          {#if downloadsError}
-            <div class="inline-error"><span>{downloadsError}</span><button on:click={loadDownloads}>重试</button></div>
-          {/if}
-          {#if downloadsLoading && !downloadsLoaded}
-            <div class="panel-loader" aria-label="正在加载下载记录"><span></span><span></span><span></span></div>
-          {:else if downloadsError && !downloadsLoaded}
-            <div class="empty-state"><b>下载记录暂时不可用</b><span>其他页面仍可正常使用。</span></div>
-          {:else if downloads.length}
-            <div class="table-wrap record-table">
-              <table>
-                <thead><tr><th>字幕</th><th>来源</th><th>匹配</th><th>调用方</th><th>保存位置</th><th>状态</th><th>时间</th></tr></thead>
-                <tbody>
-                  {#each downloads as record}
-                    <tr>
-					  <td>{record.name}</td><td>{record.provider_name_snapshot || record.provider}</td><td>{record.match_grade ? record.match_grade.toUpperCase() : record.score ? `历史评分 ${record.score}` : "未知"}</td><td>{record.client}</td>
-                      <td class="path-cell" title={record.saved_path}>{record.saved_path || '直接返回客户端'}</td>
-					  <td>{record.deleted_at ? '字幕已删除' : record.saved_path ? '已保存' : '已返回客户端'}</td>
-                      <td>{formatTime(record.created_at)}</td>
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
-			<div class="record-card-list download-card-list">
-			  {#each downloads as record (record.id)}
-				<RenderBoundary section="download" entityId={record.id} onError={reportRenderError}>
-				<article class="record-card">
-				  <header class="record-card-heading">
-					<div><h4>{record.name || '字幕文件'}</h4><small>来源：{record.provider_name_snapshot || record.provider || '未知'}</small></div>
-					<time>{formatTime(record.created_at)}</time>
-				  </header>
-				  <div class="record-card-status"><span class="status-label {record.deleted_at ? 'failed' : 'success'}">{record.deleted_at ? '字幕已删除' : record.saved_path ? '已保存' : '已返回客户端'}</span></div>
-				  <div class="download-card-facts"><span>匹配 <b>{record.match_grade ? record.match_grade.toUpperCase() : record.score ? `历史评分 ${record.score}` : "未知"}</b></span><span>调用方 <b>{record.client || '未知'}</b></span></div>
-				  <details class="record-details">
-					<summary>查看详情</summary>
-					{#if record.video_path}<div><b>目标视频</b><code>{record.video_path}</code></div>{/if}
-					<div><b>保存位置</b><code>{record.saved_path || '直接返回客户端'}</code></div>
-				  </details>
-				</article>
-				</RenderBoundary>
-			  {/each}
-			</div>
-          {:else}
-            <div class="empty-state"><b>暂无下载记录</b><span>字幕成功下载后会记录来源和保存位置；仅刷新目录不会生成下载记录。</span></div>
-          {/if}
-        </section>
+        <TasksPage title={pageTitle} {recordFocus} canScope={Boolean(overview?.counters.scan_id)} {taskCurrentScan} {taskStatusFilter} {taskStatusCounts}
+          {failedTaskOccurrences} loadedTaskCount={tasks.length} scopedTaskCount={scopedTasks.length} filteredTaskCount={filteredTasks.length}
+          {tasksLoading} {tasksLoaded} {tasksError} {visibleTasks} {selectedTask} {taskPage} {taskPageSize}
+          {downloadsLoading} {downloadsLoaded} {downloadsError} {downloads} {selectedDownload}
+          onRefresh={refreshRecords} onScope={setTaskScope} onStatusFilter={setTaskStatus}
+          onPage={(page) => taskPage = page} onPageSize={setTaskPageSize}
+          onTaskSelect={(id) => selectedTask = id} onDownloadSelect={(id) => selectedDownload = id}
+          onLoadTasks={loadTasks} onLoadDownloads={loadDownloads} onRenderError={reportRenderError} />
       {:else if section === 'settings'}
-        <section class="page-intro workspace-intro">
-          <div><h1>{pageTitle}</h1><p>管理字幕源、服务配置与管理员账户。</p></div>
-          {#if config}
-            <div class="settings-actions">
-              <button class="button secondary" disabled={testingProviders} on:click={testProviders}>{testingProviders ? '检测中…' : '检测连接'}</button>
-              <button class="button primary" disabled={saving} on:click={saveConfig}>{saving ? '保存中…' : '保存配置'}</button>
-            </div>
-          {/if}
-        </section>
-        <section class="panel settings-panel account-security-panel" aria-labelledby="account-security-title">
-          <div class="settings-title">
-            <div class="settings-icon violet" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
-            <div><h3 id="account-security-title">账户与安全</h3><p>管理管理员密码与当前登录会话。</p></div>
-            <div class="account-security-actions">
-              <button class="button secondary" type="button" disabled={passwordChangeOpen} on:click={changeAdminPassword}>修改密码</button>
-              <button class="button secondary account-logout" type="button" on:click={logoutAdmin}>退出登录</button>
-            </div>
-          </div>
-          {#if passwordChangeOpen}
-            <PasswordChange {csrfToken} onSuccess={passwordChanged} onCancel={() => passwordChangeOpen = false} />
-          {/if}
-        </section>
+        <SettingsPage title={pageTitle} category={settingsCategory} configured={Boolean(config)} {saving} onSave={saveConfig} onCategory={(category) => settingsCategory = category}>
+          {#snippet status()}
         {#if configLoading && !config}
           <div class="settings-skeleton" aria-label="正在加载服务设置">
             <div class="settings-skeleton-title"></div>
@@ -2775,13 +2452,25 @@
               <button on:click={() => loadConfig(true)}>重试</button>
             </div>
           {/if}
-        <div class="settings-section-intro"><h2>服务与字幕源设置</h2><p>修改后无需重启容器；字幕源凭据加密存储在本地数据目录。</p></div>
-
+          {:else}
+          <section class="load-error panel">
+            <div class="error-symbol">!</div>
+            <h2>服务设置加载失败</h2>
+            <p>{configError || '配置接口暂时没有返回数据。'}</p>
+            <p class="error-hint">其他页面不受影响，你可以重试或检查容器日志。</p>
+            <button class="button primary" on:click={() => loadConfig(true)}>重新加载设置</button>
+          </section>
+          {/if}
+          {/snippet}
+          {#snippet providers()}{#if config}
 		<section class="panel settings-panel provider-order-panel">
 		  <div class="settings-title">
 			<div class="settings-icon blue">⇅</div>
-			<div><h3>字幕源管理与顺序</h3><p>搜索展示和自动下载使用两套独立顺序；下载失败或熔断后严格尝试下一个来源。</p></div>
-			<button class="button secondary compact" type="button" on:click={addCustomProvider}>添加字幕源</button>
+			<div><h2>字幕源管理与顺序</h2><p>分别调整并发搜索结果与自动下载的优先顺序。</p></div>
+			<ActionBar label="字幕源操作">
+              <button class="button secondary" type="button" disabled={testingProviders} on:click={testProviders}>{testingProviders ? '检测中…' : '检测连接'}</button>
+              <button class="button secondary" type="button" on:click={addCustomProvider}>添加字幕源</button>
+            </ActionBar>
 		  </div>
 		  <div class="provider-order-columns">
 			<div><h4>搜索结果顺序</h4><p>各源仍并发搜索；先按身份等级、MovieHash、片源适配和字幕质量排序，质量完全相同时才按此顺序。</p>
@@ -2791,7 +2480,7 @@
 				  <div class:disabled={!provider.enabled} class:dragging={draggedProvider?.id === provider.id && draggedProvider?.purpose === 'search'}>
 					<button class="provider-drag-handle" type="button" draggable={true} aria-label={'拖动 ' + provider.name + ' 调整搜索顺序'} on:dragstart={(event) => startProviderDrag(event, provider.id, 'search')} on:dragover|preventDefault on:drop={() => dropProvider(provider.id, 'search')} on:dragend={() => draggedProvider = null}>⠿</button>
 					<span class="provider-order-index">{index + 1}</span><div><strong>{provider.name}</strong><small>{provider.enabled ? '已启用' : '已停用'}</small></div>
-					<button type="button" title="上移" disabled={index === 0} on:click={() => moveProvider(provider.id, -1, 'search')}>↑</button><button type="button" title="下移" disabled={index === providerSearchOrderRows.length - 1} on:click={() => moveProvider(provider.id, 1, 'search')}>↓</button>
+					<button type="button" title="上移" aria-label={'上移 ' + provider.name} disabled={index === 0} on:click={() => moveProvider(provider.id, -1, 'search')}>↑</button><button type="button" title="下移" aria-label={'下移 ' + provider.name} disabled={index === providerSearchOrderRows.length - 1} on:click={() => moveProvider(provider.id, 1, 'search')}>↓</button>
 				  </div>
 				{/each}
 			  </div>
@@ -2803,7 +2492,7 @@
 				  <div class:disabled={!provider.enabled} class:dragging={draggedProvider?.id === provider.id && draggedProvider?.purpose === 'download'}>
 					<button class="provider-drag-handle" type="button" draggable={true} aria-label={'拖动 ' + provider.name + ' 调整下载顺序'} on:dragstart={(event) => startProviderDrag(event, provider.id, 'download')} on:dragover|preventDefault on:drop={() => dropProvider(provider.id, 'download')} on:dragend={() => draggedProvider = null}>⠿</button>
 					<span class="provider-order-index">{index + 1}</span><div><strong>{provider.name}</strong><small>{provider.type} · {provider.builtin ? '内置' : '自定义'}</small></div>
-					<button type="button" title="上移" disabled={index === 0} on:click={() => moveProvider(provider.id, -1, 'download')}>↑</button><button type="button" title="下移" disabled={index === providerDownloadOrderRows.length - 1} on:click={() => moveProvider(provider.id, 1, 'download')}>↓</button>
+					<button type="button" title="上移" aria-label={'上移 ' + provider.name} disabled={index === 0} on:click={() => moveProvider(provider.id, -1, 'download')}>↑</button><button type="button" title="下移" aria-label={'下移 ' + provider.name} disabled={index === providerDownloadOrderRows.length - 1} on:click={() => moveProvider(provider.id, 1, 'download')}>↓</button>
 				  </div>
 				{/each}
 			  </div>
@@ -2816,9 +2505,9 @@
 		<section class="panel settings-panel provider-config-panel" class:collapsed={!expandedProviders.subhd}>
 		  <div class="settings-title">
 			<div class="settings-icon blue">S</div>
-			<div><h3>SubHD Web</h3><p>按当前公开网页流程搜索和下载；单并发、主动限速，主站失败时自动切换备用地址。</p></div>
+			<div><h2>SubHD Web</h2><p>按当前公开网页流程搜索和下载；单并发、主动限速，主站失败时自动切换备用地址。</p></div>
 			<button class="text-button" type="button" disabled={testingProviderID === 'subhd'} on:click={() => testProvider('subhd')}>{testingProviderID === 'subhd' ? '检测中…' : '单独检测'}</button>
-			<button class="text-button" type="button" on:click={() => toggleProviderEditor('subhd')}>{expandedProviders.subhd ? '收起' : '编辑'}</button>
+			<button class="text-button" type="button" aria-expanded={Boolean(expandedProviders.subhd)} on:click={() => toggleProviderEditor('subhd')}>{expandedProviders.subhd ? '收起' : '编辑'}</button>
 			<button class="text-button danger" type="button" on:click={() => removeBuiltInProvider('subhd')}>删除</button>
 			<label class="switch"><input type="checkbox" bind:checked={config.providers.subhd.enabled} /><span></span></label>
 		  </div>
@@ -2841,9 +2530,9 @@
         <section class="panel settings-panel provider-config-panel" class:collapsed={!expandedProviders.assrt}>
           <div class="settings-title">
             <div class="settings-icon violet">射</div>
-            <div><h3>ASSRT 射手网</h3><p>需要你自己的 Token；搜索、详情和额度请求统一限速为约 19 次/分钟。</p></div>
+            <div><h2>ASSRT 射手网</h2><p>需要你自己的 Token；搜索、详情和额度请求统一限速为约 19 次/分钟。</p></div>
 			<button class="text-button" type="button" disabled={testingProviderID === 'assrt'} on:click={() => testProvider('assrt')}>{testingProviderID === 'assrt' ? '检测中…' : '单独检测'}</button>
-			<button class="text-button" type="button" on:click={() => toggleProviderEditor('assrt')}>{expandedProviders.assrt ? '收起' : '编辑'}</button>
+			<button class="text-button" type="button" aria-expanded={Boolean(expandedProviders.assrt)} on:click={() => toggleProviderEditor('assrt')}>{expandedProviders.assrt ? '收起' : '编辑'}</button>
 			<button class="text-button danger" type="button" on:click={() => removeBuiltInProvider('assrt')}>删除</button>
             <label class="switch"><input type="checkbox" bind:checked={config.providers.assrt.enabled} /><span></span></label>
           </div>
@@ -2861,9 +2550,9 @@
         <section class="panel settings-panel provider-config-panel" class:collapsed={!expandedProviders.opensubtitles}>
           <div class="settings-title">
             <div class="settings-icon green">O</div>
-			<div><h3>OpenSubtitles</h3><p>API Key 可用于搜索；自动下载必须同时配置用户名和密码。</p></div>
+			<div><h2>OpenSubtitles</h2><p>API Key 可用于搜索；自动下载必须同时配置用户名和密码。</p></div>
 			<button class="text-button" type="button" disabled={testingProviderID === 'opensubtitles'} on:click={() => testProvider('opensubtitles')}>{testingProviderID === 'opensubtitles' ? '检测中…' : '单独检测'}</button>
-			<button class="text-button" type="button" on:click={() => toggleProviderEditor('opensubtitles')}>{expandedProviders.opensubtitles ? '收起' : '编辑'}</button>
+			<button class="text-button" type="button" aria-expanded={Boolean(expandedProviders.opensubtitles)} on:click={() => toggleProviderEditor('opensubtitles')}>{expandedProviders.opensubtitles ? '收起' : '编辑'}</button>
 			<button class="text-button danger" type="button" on:click={() => removeBuiltInProvider('opensubtitles')}>删除</button>
             <label class="switch"><input type="checkbox" bind:checked={config.providers.opensubtitles.enabled} /><span></span></label>
           </div>
@@ -2888,7 +2577,7 @@
 			  <div class="settings-icon {provider.type === 'assrt' ? 'violet' : provider.type === 'subhd' ? 'blue' : 'green'}">{provider.type === 'assrt' ? '射' : provider.type === 'subhd' ? 'S' : 'O'}</div>
 			  <div><h3>{provider.name || '自定义字幕源'}</h3><p>自定义兼容端点 · <code>{provider.id}</code></p></div>
 			  <button class="text-button" type="button" disabled={testingProviderID === provider.id} on:click={() => testProvider(provider.id)}>{testingProviderID === provider.id ? '检测中…' : '单独检测'}</button>
-			  <button class="text-button" type="button" on:click={() => toggleProviderEditor(provider.id)}>{expandedProviders[provider.id] ? '收起' : '编辑'}</button>
+			  <button class="text-button" type="button" aria-expanded={Boolean(expandedProviders[provider.id])} on:click={() => toggleProviderEditor(provider.id)}>{expandedProviders[provider.id] ? '收起' : '编辑'}</button>
 			  <button class="text-button danger" type="button" on:click={() => removeCustomProvider(provider.id)}>删除</button>
 			  <label class="switch"><input type="checkbox" bind:checked={provider.enabled} /><span></span></label>
 			</div>
@@ -2915,11 +2604,12 @@
 			{/if}
 		  </section>
 		{/each}
-
+          {/if}{/snippet}
+          {#snippet scan()}{#if config}
         <section class="panel settings-panel">
           <div class="settings-title">
             <div class="settings-icon blue">↻</div>
-			<div><h3>增量扫描与匹配</h3><p>每次轻量核对文件变化，只为新增、变更或到期重试的视频访问字幕源。</p></div>
+			<div><h2>增量扫描与匹配</h2><p>每次轻量核对文件变化，只为新增、变更或到期重试的视频访问字幕源。</p></div>
           </div>
           <div class="form-grid">
 			<div class="wide directory-setting">
@@ -2958,33 +2648,32 @@
             <label class="wide-toggle"><input type="checkbox" bind:checked={config.settings.auto_download_series} /><span><b>电视剧和动漫允许自动下载</b><small>默认关闭；关闭时按剧集汇总展示，并保留每集手动下载。</small></span></label>
           </div>
         </section>
-        {:else}
-          <section class="load-error panel">
-            <div class="error-symbol">!</div>
-            <h2>服务设置加载失败</h2>
-            <p>{configError || '配置接口暂时没有返回数据。'}</p>
-            <p class="error-hint">其他页面不受影响，你可以重试或检查容器日志。</p>
-            <button class="button primary" on:click={() => loadConfig(true)}>重新加载设置</button>
-          </section>
-        {/if}
+          {/if}{/snippet}
+          {#snippet account()}
+        <section class="panel settings-panel account-security-panel" aria-labelledby="account-security-title">
+          <div class="settings-title">
+            <div class="settings-icon violet" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+            <div><h2 id="account-security-title">账户与安全</h2><p>管理管理员密码与当前登录会话。</p></div>
+            <div class="account-security-actions">
+              <button class="button secondary" type="button" disabled={passwordChangeOpen} on:click={changeAdminPassword}>修改密码</button>
+              <button class="button secondary account-logout" type="button" on:click={logoutAdmin}>退出登录</button>
+            </div>
+          </div>
+          {#if passwordChangeOpen}
+            <PasswordChange {csrfToken} onSuccess={passwordChanged} onCancel={() => passwordChangeOpen = false} />
+          {/if}
+        </section>
+          {/snippet}
+        </SettingsPage>
       {/if}
-    </div>
-  </main>
-
-  <nav class="mobile-nav" aria-label="移动端导航">
-    {#each navigation as item}
-      <button class:active={section === item.id} aria-current={section === item.id ? 'page' : undefined} on:click={() => setSection(item.id)}>
-        <span>{@render navIcon(item.id)}</span><small>{item.label}</small>
-      </button>
-    {/each}
-  </nav>
-
+  {/snippet}
+  {#snippet overlays()}
   {#if toast}
-	<div class="toast {toastKind}" role="status"><span>{toastKind === 'success' ? '✓' : '!'}</span>{toast}</div>
+	<div class="toast {toastKind}" role={toastKind === 'error' ? 'alert' : 'status'}><span>{toastKind === 'success' ? '✓' : '!'}</span>{toast}</div>
   {/if}
 
 	{#if subtitleManagerOpen}
-	  <div class="upload-backdrop subtitle-management-backdrop" role="presentation" on:click={() => subtitleManagerOpen = false}>
+	  <div class="upload-backdrop subtitle-management-backdrop" role="presentation" transition:dialogFade on:click={() => subtitleManagerOpen = false}>
 		<div class="subtitle-management-dialog" role="dialog" aria-modal="true" aria-label={subtitleManagerHeading} tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
 		  <button class="folder-picker-close subtitle-management-close" type="button" aria-label="关闭字幕管理" on:click={() => subtitleManagerOpen = false}>×</button>
 		  <SubtitleManager request={api} notify={notify} onChanged={subtitleInventoryChanged} videoPaths={subtitleManagerPaths} heading={subtitleManagerHeading} compact={true} />
@@ -2993,7 +2682,7 @@
 	{/if}
 
 	{#if uploadOpen && uploadTarget}
-	  <div class="upload-backdrop" role="presentation" on:click={closeUploadFromBackdrop}>
+	  <div class="upload-backdrop" role="presentation" transition:dialogFade on:click={closeUploadFromBackdrop}>
 		<div class="upload-dialog" role="dialog" aria-modal="true" aria-labelledby="upload-title">
 		  <header>
 			<div><span class="section-tag">LOCAL SUBTITLE UPLOAD</span><h2 id="upload-title">{uploadScope === 'series' ? '为整部剧批量上传字幕' : '上传本地字幕'}</h2></div>
@@ -3035,7 +2724,7 @@
 	{/if}
 
 	{#if folderPickerOpen}
-	  <div class="folder-picker-backdrop" role="presentation" on:click={closeFolderPickerFromBackdrop}>
+	  <div class="folder-picker-backdrop" role="presentation" transition:dialogFade on:click={closeFolderPickerFromBackdrop}>
 		<div class="folder-picker" role="dialog" aria-modal="true" aria-labelledby="folder-picker-title">
 		  <header>
 			<div><span class="section-tag">CONTAINER DIRECTORY</span><h2 id="folder-picker-title">{folderPickerTarget === 'media' ? '选择扫描目录' : '选择仅手动目录'}</h2></div>
@@ -3084,7 +2773,10 @@
 		</div>
 	  </div>
 	{/if}
+  {/snippet}
+</AppShell>
+{/if}
+
 {#if !authReady || !authenticated}
   <AuthGate ready={authReady} initialized={authInitialized} setupAvailable={authSetupAvailable} error={authError} onAuthenticated={handleAuthenticated} onInitialized={() => { void initializeAuthentication(); }} />
 {/if}
-</div>

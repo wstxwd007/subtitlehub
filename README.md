@@ -4,7 +4,11 @@
 
 SubtitleHub 是一个面向 NAS 的自托管字幕聚合与自动管理服务。它读取已挂载的电影、电视剧和动漫目录，识别现有外挂/可选择的内嵌字幕，并通过 SubHD、ASSRT 或 OpenSubtitles 搜索、评分和保存中文字幕。
 
-当前开发目标：**v0.2.25 Candidate**（尚未正式发布）
+当前开发目标为 **v0.2.27 Candidate R1**。源码版本和候选流程见 [Docker Hub 发布规则](docs/DOCKER_HUB.md)。
+
+## v0.2.27 Adaptive UI
+
+- 运行概览、字幕搜索、任务记录和服务设置按窗口与内容宽度自适应。验收方法和组件关系见 [自适应界面设计规范](docs/ADAPTIVE_UI.md)。
 
 ## v0.2.24 BDMV 逻辑电影与匹配证据收口
 
@@ -295,7 +299,7 @@ SubtitleHub 不提供网易爆米花或其他 ASSRT 客户端接入接口。服�
 
 ~~~bash
 mkdir -p /path/to/subtitlehub
-unzip SubtitleHub-v0.2.24-candidate-source.zip \
+unzip SubtitleHub-v0.2.27-source.zip \
   -d /path/to/subtitlehub
 cd /path/to/subtitlehub
 ~~~
@@ -303,14 +307,14 @@ cd /path/to/subtitlehub
 正式 Dockerfile 使用 BuildKit cache mount，不支持 `DOCKER_BUILDKIT=0`。正常正式构建保留 layer/cache mount，完整 Dockerfile 仍会独立执行全部测试门禁：
 
 ~~~bash
+version=$(sh scripts/release-version.sh)
 docker buildx build \
   --builder subtitlehub-lts \
   --progress=plain \
   --network=host \
-  --build-arg APP_VERSION=0.2.25-candidate \
+  --build-arg "APP_VERSION=$version" \
   --load \
-  -t wstxwd007/subtitlehub:0.2.25-candidate \
-  -t wstxwd007/subtitlehub:latest .
+  -t "wstxwd007/subtitlehub:$version-local" .
 ~~~
 
 如果环境支持 `docker-container` builder 且 `subtitlehub-lts` 尚不存在，可以创建一次独立 builder；不要清理 NAS 上其他项目的全局缓存：
@@ -336,7 +340,7 @@ time sh scripts/docker-fast.sh
 
 脚本会打印前置门禁提示，使用 `wstxwd007/subtitlehub-builder:node24-go1.26-v1` 在容器内重新执行 `npm ci`、fresh Vite production build 和 Go 1.26 CGO production build；不会调用宿主 Node/npm/Go。最终二进制临时写入 `.build/subtitlehub`，随后 `Dockerfile.fast` 通过 `DOCKER_BUILDKIT=0` 仅组装 Alpine runtime、运行依赖、用户/组、入口、健康检查和当前二进制。成功或失败退出时都会清理 `.build`、`web/node_modules` 和 `web/.svelte-kit`，保留本次正式生成的 `internal/webui/dist`。
 
-可用环境变量覆盖 `APP_VERSION`、`IMAGE` 和 `BUILDER_IMAGE`，例如 `APP_VERSION=0.2.25-candidate IMAGE=wstxwd007/subtitlehub:0.2.25-candidate sh scripts/docker-fast.sh`。默认值已经对应当前 v0.2.25 和专用 Builder，不需要复杂参数。
+可用环境变量覆盖 APP_VERSION、IMAGE 和 BUILDER_IMAGE。完整提交绑定的候选版本可由 `sh scripts/release-version.sh candidate <完整提交 SHA>` 生成。默认版本来自源码，默认 Builder 为专用加速镜像。
 
 该路径不会重复运行前端检查/测试、Go test 或 `go vet`，因此不能替代 `make verify` 或正式 Dockerfile 的独立门禁。它依赖可选的私人 Builder，仅用于 NAS/local 测试和候选镜像；正式发布仍以完整 BuildKit Dockerfile 为准。
 
@@ -355,7 +359,7 @@ docker run -d \
   -e UMASK=022 \
   -v /path/to/subtitlehub-data:/data \
   -v /path/to/media:/media \
-  wstxwd007/subtitlehub:0.2.24
+  wstxwd007/subtitlehub:0.2.26
 ~~~
 
 容器必须对媒体挂载目录拥有写权限，才能把字幕保存到视频旁边。打开 `http://NAS-IP:19036` 进入管理页。
