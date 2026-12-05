@@ -141,16 +141,50 @@ jobs:
           digest=$(jq -er .digest "$RUNNER_TEMP/single/identity.json")
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends skopeo docker-registry
-          export REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY="$RUNNER_TEMP/registry-storage"
-          export REGISTRY_HTTP_ADDR=127.0.0.1:5491
-          mkdir "$REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY"
-          docker-registry serve /etc/docker/registry/config.yml > "$RUNNER_TEMP/registry.log" 2>&1 &
+          # The distro service/config can enable authentication; use an isolated
+          # registry owned by this ephemeral runner, never an external registry.
+          sudo systemctl stop docker-registry.service
+          mkdir -p "$RUNNER_TEMP/registry-storage"
+          cat > "$RUNNER_TEMP/registry-config.yml" <<EOF
+          version: 0.1
+          log:
+            level: info
+          storage:
+            filesystem:
+              rootdirectory: "$RUNNER_TEMP/registry-storage"
+          http:
+            addr: 127.0.0.1:5491
+          EOF
+          export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
+          export no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}"
+          env -i PATH="$PATH" docker-registry serve "$RUNNER_TEMP/registry-config.yml" > "$RUNNER_TEMP/registry.log" 2>&1 &
           registry=$!
-          trap 'kill "$registry" 2>/dev/null || true' EXIT
+          cleanup_registry() {
+            rc=$?
+            kill "$registry" 2>/dev/null || true
+            wait "$registry" 2>/dev/null || true
+            if [ "$rc" -ne 0 ]; then
+              tail -n 80 "$RUNNER_TEMP/registry.log" >&2 || true
+            fi
+            exit "$rc"
+          }
+          trap cleanup_registry EXIT
+          ready=0
           for attempt in $(seq 1 20); do
-            curl -fsS http://127.0.0.1:5491/v2/ >/dev/null && break
+            kill -0 "$registry" 2>/dev/null || break
+            if status=$(curl --noproxy '*' -sS --connect-timeout 1 --max-time 2 \
+              -D "$RUNNER_TEMP/registry-headers.txt" -o /dev/null -w '%{http_code}' \
+              http://127.0.0.1:5491/v2/) && [ "$status" = 200 ] && \
+              grep -qi '^Docker-Distribution-API-Version: registry/2\.0[[:space:]]*$' "$RUNNER_TEMP/registry-headers.txt"; then
+              ready=1
+              break
+            fi
             sleep 1
           done
+          if [ "$ready" -ne 1 ] || ! kill -0 "$registry" 2>/dev/null; then
+            echo "Local OCI registry failed readiness (expected HTTP 200 and Registry V2 header)" >&2
+            exit 1
+          fi
           skopeo copy --dest-tls-verify=false --preserve-digests \
             "oci:$RUNNER_TEMP/single:verified" docker://127.0.0.1:5491/subtitlehub:verified
           remote_digest=$(skopeo inspect --tls-verify=false --format '{{.Digest}}' docker://127.0.0.1:5491/subtitlehub:verified)
