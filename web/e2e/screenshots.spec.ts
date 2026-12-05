@@ -53,7 +53,7 @@ for (const [device, width, height] of layouts) {
             } else {
               await page.getByRole('button', { name: /^版本详情/ }).click();
             }
-            await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' })).toContainText(version);
+            await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' }).locator('.about-details dd')).toHaveText('v' + version.replace(/\.[0-9a-f]{40}$/i, ''));
             await page.keyboard.press('Escape');
           } else {
             await expect(page.getByText('v' + version, { exact: true }).filter({ visible: true }).first()).toBeVisible();

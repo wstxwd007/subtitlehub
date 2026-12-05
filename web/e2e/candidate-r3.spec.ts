@@ -1,4 +1,4 @@
-import { expect, fixturePassword, test } from './fixture';
+import { expect, fixturePassword, test, version } from './fixture';
 import { chooseTheme, openViewPreferences } from './shell-controls';
 
 const navigation = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: '主要导航' });
@@ -44,7 +44,8 @@ test('R3 shell keeps identification fixed and the account menu keyboard reachabl
   expect((await logo.boundingBox())!.x).toBe(first.x);
   await expect(navigation(page)).toHaveCSS('width', '64px');
   await version.click();
-  await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' })).toContainText('前端资源');
+  await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' }).locator('.about-details dd')).toHaveText('v' + version.replace(/\.[0-9a-f]{40}$/i, ''));
+  await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' }).locator('.about-details dt')).toHaveText(['版本']);
   await page.keyboard.press('Escape');
   await expect(version).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -54,7 +55,8 @@ test('R3 shell keeps identification fixed and the account menu keyboard reachabl
   await expect(navigation(page)).toBeVisible();
   await account.click();
   await menu.getByRole('button', { name: '关于 SubtitleHub' }).click();
-  await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' })).toContainText('390 × 844');
+  await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' }).locator('.about-details dd')).toHaveText('v' + version.replace(/\.[0-9a-f]{40}$/i, ''));
+  await expect(page.getByRole('dialog', { name: '关于 SubtitleHub' }).locator('.about-details dt')).toHaveText(['版本']);
 });
 
 const railCases = [

@@ -24,19 +24,8 @@
   let opener: HTMLElement | null = null;
   let controls: HTMLDivElement;
   let panel: HTMLElement;
-  let browserDetails: { viewport: string; pointer: string; reduced: boolean; transition: string } | null = null;
   $: themeLabel = THEMES.find(option => option.value === preferences.theme)?.label;
-
-  function inspectDisplay() {
-    const shell = controls.closest('.app-shell');
-    const style = shell && getComputedStyle(shell);
-    browserDetails = {
-      viewport: innerWidth + ' × ' + innerHeight + ' CSS px',
-      pointer: matchMedia('(pointer: coarse)').matches ? '触屏优先' : '精确指针',
-      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
-      transition: style ? style.transitionProperty + ' · ' + style.transitionDuration : '未知'
-    };
-  }
+  $: aboutVersion = (diagnostics.serverVersion || diagnostics.frontendVersion).replace(/\.[0-9a-f]{40}$/i, '');
 
   async function open(next: Panel, trigger?: HTMLElement) {
     if (trigger && active === next && opener === trigger) {
@@ -45,7 +34,6 @@
     }
     if (trigger) opener = trigger;
     active = next;
-    if (next === 'about') inspectDisplay();
     await tick();
     panel?.querySelector<HTMLElement>('[data-panel-start]')?.focus({ preventScroll: true });
   }
@@ -195,16 +183,7 @@
         </div>
       {:else}
         <dl class="about-details">
-          <dt>服务版本</dt><dd>{diagnostics.serverVersion || '尚未取得'}</dd>
-          <dt>前端版本</dt><dd>{diagnostics.frontendVersion}</dd>
-          <dt>服务资源</dt><dd>{diagnostics.serverBundle || '未提供'}</dd>
-          <dt>前端资源</dt><dd>{diagnostics.frontendBundle || '未提供'}</dd>
-          {#if browserDetails}
-            <dt>视口</dt><dd>{browserDetails.viewport}</dd>
-            <dt>输入方式</dt><dd>{browserDetails.pointer}</dd>
-            <dt>系统减少动态效果</dt><dd>{browserDetails.reduced ? '已开启' : '未开启'}</dd>
-            <dt>侧栏过渡</dt><dd>{browserDetails.transition}</dd>
-          {/if}
+          <dt>版本</dt><dd>v{aboutVersion}</dd>
         </dl>
       {/if}
     </div>
