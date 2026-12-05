@@ -34,6 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B scripts/test-native-smoke.py
           tree=$(git rev-parse HEAD^{tree})
           version=$(sh scripts/release-version.sh candidate "$GITHUB_SHA")
           cd web
@@ -210,13 +211,28 @@ jobs:
           MANIFEST: ${{ steps.digest.outputs.manifest }}
         run: |
           set -euo pipefail
-          container="native-smoke-$GITHUB_RUN_ID-$ARCH"
-          volume="native-state-$GITHUB_RUN_ID-$ARCH"
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true; docker volume rm "$volume" >/dev/null 2>&1 || true' EXIT
+          container="native-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH"
+          volume="native-state-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH"
+          cleanup_smoke() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              python3 scripts/native-smoke.py --diagnose "$container" "$RUNNER_TEMP/smoke-diagnostics" || true
+            fi
+            docker rm -fv "$container" >/dev/null 2>&1 || true
+            docker volume rm "$volume" >/dev/null 2>&1 || true
+            exit "$rc"
+          }
+          trap cleanup_smoke EXIT
           docker volume create "$volume" >/dev/null
-          docker run -d --name "$container" -p 127.0.0.1::80 -v "$volume:/data" -e SUBTITLEHUB_WEB_SETUP=true "$IMAGE" >/dev/null
-          origin="http://$(docker port "$container" 80/tcp)"
-          python3 scripts/native-smoke.py "$container" "$origin" "$APP_VERSION"
+          # Match the established publish smoke port, but never pull/rebuild the scanned image.
+          expected_image_id=$(docker image inspect "$IMAGE" --format '{{.Id}}')
+          docker run -d --pull=never --platform "linux/$ARCH" --name "$container" \
+            -p 127.0.0.1:19036:80 -v "$volume:/data" \
+            -e PUID=1000 -e PGID=1000 -e SUBTITLEHUB_WEB_SETUP=true \
+            -e NO_PROXY=127.0.0.1,localhost -e no_proxy=127.0.0.1,localhost "$IMAGE" >/dev/null
+          test "$(docker inspect --format '{{.Image}}' "$container")" = "$expected_image_id"
+          test "$(docker port "$container" 80/tcp)" = "127.0.0.1:19036"
+          python3 scripts/native-smoke.py "$container" "http://127.0.0.1:19036" "$APP_VERSION"
           jq --arg manifest "$MANIFEST" --argjson now "$(date +%s)" \
             '. + {scanDigest:$manifest,smokeDigest:$manifest,verifiedAt:$now}' \
             "$RUNNER_TEMP/single/identity.json" > "$RUNNER_TEMP/native/evidence.json"
@@ -235,6 +251,7 @@ jobs:
           path: |
             ${{ runner.temp }}/native/image.oci.tar
             ${{ runner.temp }}/registry.log
+            ${{ runner.temp }}/smoke-diagnostics/
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
