@@ -73,7 +73,6 @@ jobs:
       ARCH: ${{ matrix.arch }}
       MACHINE: ${{ matrix.machine }}
       EXPECTED_RUNNER_ARCH: ${{ matrix.runner_arch }}
-      ACTUAL_RUNNER_ARCH: ${{ runner.arch }}
       SOURCE_TREE: ${{ needs.web.outputs.tree }}
       APP_VERSION: ${{ needs.web.outputs.version }}
       WEB_SHA: ${{ needs.web.outputs.web_sha }}
@@ -89,9 +88,9 @@ jobs:
       - name: Validate source, native runner and web build input
         run: |
           set -euo pipefail
-          printf 'uname=%s runner=%s platform=linux/%s\n' "$(uname -m)" "$ACTUAL_RUNNER_ARCH" "$ARCH"
+          printf 'uname=%s runner=%s platform=linux/%s\n' "$(uname -m)" "$RUNNER_ARCH" "$ARCH"
           test "$(uname -m)" = "$MACHINE"
-          test "$ACTUAL_RUNNER_ARCH" = "$EXPECTED_RUNNER_ARCH"
+          test "$RUNNER_ARCH" = "$EXPECTED_RUNNER_ARCH"
           test "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" = "linux/$ARCH"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
