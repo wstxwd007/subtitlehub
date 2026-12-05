@@ -145,8 +145,20 @@ def verify(archive, arch, commit, version):
         for layer in manifest["layers"]:
             statement = archive.blob(layer, True)
             subjects = statement.get("subject", [])
-            require(any(subject.get("digest", {}).get("sha256") == descriptor["digest"].split(":")[1]
-                        for subject in subjects), "attestation subject does not match native image")
+            require(isinstance(subjects, list) and all(isinstance(subject, dict) and
+                    isinstance(subject.get("digest", {}), dict) for subject in subjects),
+                    "invalid attestation subject list")
+            subject_digests = [subject.get("digest", {}).get("sha256") for subject in subjects]
+            # Log only digest metadata, never the full provenance or SBOM payload.
+            print(json.dumps({"arch": arch, "attestationDigest": attestation["digest"],
+                              "layerDigest": layer["digest"],
+                              "predicateType": statement.get("predicateType", ""),
+                              "expectedSubject": descriptor["digest"], "subjectCount": len(subjects),
+                              "subjectSha256": [value for value in subject_digests if
+                                                isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)]}),
+                  file=sys.stderr)
+            require(descriptor["digest"].split(":")[1] in subject_digests,
+                    "attestation subject does not match native image")
             predicates.add(statement.get("predicateType", ""))
     require(any("slsa" in item for item in predicates) and any("spdx" in item or "cyclonedx" in item for item in predicates),
             "provenance and SBOM are required")

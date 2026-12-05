@@ -33,7 +33,11 @@ def fixture(root, arch, nesting=0, fault=None):
     business = blob({"schemaVersion": 2, "annotations": labels, "config": config, "layers": []})
     business["platform"] = {"os": "linux", "architecture": "s390x" if fault == "platform" else arch}
     subjects = [{"digest": {"sha256": business["digest"].split(":")[1]}}]
-    statements = [blob({"predicateType": p, "subject": subjects}, "application/vnd.in-toto+json")
+    statements = [blob({"predicateType": p, "subject": (
+                      [] if fault == "empty-subject" else
+                      [{"digest": {"sha256": "e" * 64}}] if fault == "wrong-subject" else
+                      [] if fault == "sbom-empty-subject" and p == "https://spdx.dev/Document" else
+                      subjects)}, "application/vnd.in-toto+json")
                   for p in (("https://slsa.dev/provenance/v1",) if fault == "missing-sbom" else
                             ("https://slsa.dev/provenance/v1", "https://spdx.dev/Document"))]
     attest = blob({"schemaVersion": 2, "config": config, "layers": statements})
@@ -119,6 +123,9 @@ with tempfile.TemporaryDirectory() as scratch:
         ("duplicate-leaf", 1, "duplicate", "duplicate OCI descriptor"),
         ("missing-sbom", 1, "missing-sbom", "provenance and SBOM are required"),
         ("wrong-attestation-reference", 1, "attestation", "attestation references another image"),
+        ("empty-subject", 1, "empty-subject", "attestation subject does not match native image"),
+        ("wrong-subject", 1, "wrong-subject", "attestation subject does not match native image"),
+        ("sbom-empty-subject", 1, "sbom-empty-subject", "attestation subject does not match native image"),
         ("excessive-nesting", 9, None, "OCI index nesting limit exceeded"),
     ):
         source = root / name
