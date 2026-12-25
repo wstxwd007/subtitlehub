@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/wstxwd007/subtitlehub/internal/app"
 	"github.com/wstxwd007/subtitlehub/internal/model"
+	"github.com/wstxwd007/subtitlehub/internal/store"
 )
 
 func TestPopcornCompatibilityAPIIsRemoved(t *testing.T) {
@@ -733,7 +735,6 @@ func TestMediaBrowserDiagnosticsCorrelateNavigationStateAndRender(t *testing.T) 
 	}
 }
 
-
 func TestStaticFallbackOnlyAllowsGetAndHead(t *testing.T) {
 	application, err := app.Open(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -762,5 +763,63 @@ func TestStaticFallbackOnlyAllowsGetAndHead(t *testing.T) {
 	}
 	if response.Body.Len() != 0 {
 		t.Fatalf("HEAD / returned %d bytes, want an empty body", response.Body.Len())
+	}
+}
+
+func TestAdminDownloadsReturnsMultiPageHistory(t *testing.T) {
+	dataDir := t.TempDir()
+	seedStore, err := store.Open(filepath.Join(dataDir, "subtitlehub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseTime := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	downloads := make([]model.DownloadRecord, 0, 25)
+	for i := 0; i < 25; i++ {
+		downloads = append(downloads, model.DownloadRecord{
+			ID:        fmt.Sprintf("dl-%02d", i+1),
+			Name:      fmt.Sprintf("movie-%02d.zh-CN.srt", i+1),
+			Provider:  "assrt",
+			Client:    "web",
+			CreatedAt: baseTime.Add(time.Duration(i) * time.Minute),
+		})
+	}
+	if err := seedStore.Save(model.State{Downloads: downloads}); err != nil {
+		seedStore.Close()
+		t.Fatal(err)
+	}
+	if err := seedStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	application, err := app.Open(dataDir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+
+	testServer := httptest.NewServer(New(application, "test", nil).Handler())
+	defer testServer.Close()
+
+	response, err := http.Get(testServer.URL + "/api/admin/downloads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/admin/downloads returned %d, want 200", response.StatusCode)
+	}
+
+	var payload struct {
+		OK   bool                   `json:"ok"`
+		Data []model.DownloadRecord `json:"data"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.OK || len(payload.Data) != 25 {
+		t.Fatalf("downloads payload ok=%v len=%d, want ok=true len=25", payload.OK, len(payload.Data))
+	}
+	if payload.Data[0].ID != "dl-01" || payload.Data[24].ID != "dl-25" {
+		t.Fatalf("unexpected download history boundaries: first=%s last=%s", payload.Data[0].ID, payload.Data[24].ID)
 	}
 }

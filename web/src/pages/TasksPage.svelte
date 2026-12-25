@@ -3,12 +3,12 @@
   import PageHeader from '../components/PageHeader.svelte';
   import AdaptiveList from '../components/AdaptiveList.svelte';
   import AdaptivePagination from '../components/AdaptivePagination.svelte';
-  import { clampPage, parsePageSize, type PageSize } from '../pagination';
+  import { clampPage, parsePageSize, slicePage, type PageSize } from '../pagination';
   import { readStorageValue, safeLocalStorage, writeStorageValue } from '../sidebar-state';
   import { formatTime } from '../presentation';
   import { matchEvidenceChips } from '../match-evidence';
   import { releaseFitStatusLabel } from '../search-results';
-  import { shortTaskTarget, taskStatusLabel, taskSummaryMetrics, taskTargetPaths, taskTypeLabel } from '../task-records';
+  import { newestDownloadsFirst, shortTaskTarget, taskStatusLabel, taskSummaryMetrics, taskTargetPaths, taskTypeLabel } from '../task-records';
   import type { DownloadRecord, RecordFocus, Task, TaskStatusFilter } from '../workspace-model';
 
   export let title: string;
@@ -55,9 +55,9 @@
   const downloadPageKey = 'subtitlehub-download-page-size';
   let downloadPage = 1;
   let downloadPageSize = parsePageSize(readStorageValue(downloadStorage, downloadPageKey));
-  $: orderedDownloads = [...downloads].sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
+  $: orderedDownloads = newestDownloadsFirst(downloads);
   $: downloadPage = clampPage(downloadPage, orderedDownloads.length, downloadPageSize);
-  $: visibleDownloads = orderedDownloads.slice((downloadPage - 1) * downloadPageSize, downloadPage * downloadPageSize);
+  $: visibleDownloads = slicePage(orderedDownloads, downloadPage, downloadPageSize);
 
   function setDownloadPageSize(size: PageSize) {
     downloadPageSize = size;
@@ -66,11 +66,12 @@
   }
 
   async function goToDownloadPage(page: number) {
-    if (page === downloadPage) return;
-    downloadPage = page;
+    const nextPage = clampPage(page, orderedDownloads.length, downloadPageSize);
+    if (nextPage === downloadPage) return;
+    downloadPage = nextPage;
     await tick();
-    downloadHeading.scrollIntoView({ block: 'start' });
-    downloadHeading.focus({ preventScroll: true });
+    downloadHeading?.scrollIntoView({ block: 'start' });
+    downloadHeading?.focus({ preventScroll: true });
   }
   async function goToTaskPage(page: number) {
     if (page === taskPage) return;

@@ -82,7 +82,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
-      - name: Create GitHub Release if missing
+      - name: Create GitHub Release with verifiable source manifest if missing
         if: ${{ steps.release.outputs.skip != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,7 +93,27 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "GitHub Release $TAG already exists; leaving it unchanged."
           else
+            release_dir="$RUNNER_TEMP/release-$TAG"
+            mkdir -p "$release_dir"
+            commit_sha="$(git rev-parse "${TAG}^{commit}")"
+            tree_sha="$(git rev-parse "${TAG}^{tree}")"
+            tarball="SubtitleHub-${TAG}.git.tar.gz"
+            git archive --format=tar.gz --prefix="SubtitleHub-${TAG}/" -o "$release_dir/$tarball" "$TAG"
+            jq -n \
+              --arg tag "$TAG" \
+              --arg commit "$commit_sha" \
+              --arg tree "$tree_sha" \
+              --arg archive "$tarball" \
+              '{tag:$tag,commit:$commit,tree:$tree,source_archive:$archive}' \
+              > "$release_dir/release-metadata.json"
+            (
+              cd "$release_dir"
+              sha256sum "$tarball" release-metadata.json > SHA256SUMS
+            )
             gh release create "$TAG" \
+              "$release_dir/$tarball" \
+              "$release_dir/release-metadata.json" \
+              "$release_dir/SHA256SUMS" \
               --verify-tag \
               --title "SubtitleHub $TAG" \
               --generate-notes
