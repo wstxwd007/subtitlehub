@@ -33,6 +33,7 @@
 </script>
 
 <form class="password-change-form" aria-label="修改管理员密码" on:submit|preventDefault={submit}>
+  <input class="sr-only-username" type="text" name="username" value="admin" autocomplete="username" readonly tabindex="-1" aria-hidden="true" />
   <label for="change-current-password"><span>当前密码</span></label>
   <input id="change-current-password" type="password" autocomplete="current-password" bind:value={current} required disabled={busy} />
   <label for="change-new-password"><span>新密码（至少 12 个字符）</span></label>
@@ -55,4 +56,5 @@
   .password-hint {color:var(--muted);font-size:12px;line-height:1.6;margin:4px 0;overflow-wrap:anywhere;}
   .inline-error {margin:0;}
   .account-security-actions {margin-top:4px;}
+  .sr-only-username {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
 </style>

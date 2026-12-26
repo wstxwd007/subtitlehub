@@ -9,6 +9,7 @@
  export let error = '';
  export let onAuthenticated: (csrfToken: string) => void;
  let password = '';
+ let remember = true;
  let busy = false;
  let loginError = '';
  $: if (initialized) { code = ''; confirmation = ''; }
@@ -45,7 +46,7 @@
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
-    body: JSON.stringify({ password })
+    body: JSON.stringify({ password, remember })
    });
    const payload = await response.json().catch(() => ({}));
    if (!response.ok || payload.ok === false) {
@@ -90,8 +91,13 @@
    <details><summary>本地 CLI 备用方式</summary><p class="auth-command"><code>/usr/local/bin/subtitlehub admin init</code></p><p class="auth-description">以实际 PUID/PGID 执行，完成后重启容器。</p></details>
   {:else}
    <form on:submit|preventDefault={login}>
+    <input class="sr-only-username" type="text" name="username" value="admin" autocomplete="username" readonly tabindex="-1" aria-hidden="true" />
     <label for="admin-password">管理员密码</label>
     <input id="admin-password" type="password" autocomplete="current-password" bind:value={password} required use:focusLogin />
+    <label class="auth-remember">
+     <input type="checkbox" bind:checked={remember} />
+     <span>保持登录 30 天（重启容器不失效）</span>
+    </label>
     {#if loginError}<p class="auth-error" role="alert">{loginError}</p>{/if}
     <button class="auth-submit" type="submit" disabled={busy || !password}>{busy ? '正在验证…' : '登录'}</button>
    </form>
@@ -107,8 +113,11 @@
  .eyebrow{margin:0 0 8px;color:var(--muted,#98a2b3);font-size:11px;letter-spacing:.16em}
  h1{margin:0 0 24px;font-size:24px}
  label{display:block;margin-bottom:8px;font-size:13px}
- input{box-sizing:border-box;width:100%;padding:13px 14px;border:1px solid var(--border,#394353);border-radius:10px;background:var(--surface,#10151f);color:inherit;font:inherit}
- input + label{margin-top:14px}
+ input:not([type="checkbox"]){box-sizing:border-box;width:100%;padding:13px 14px;border:1px solid var(--border,#394353);border-radius:10px;background:var(--surface,#10151f);color:inherit;font:inherit}
+ input:not([type="checkbox"]) + label:not(.auth-remember){margin-top:14px}
+ .sr-only-username{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+ .auth-remember{display:flex;align-items:center;gap:8px;margin:14px 0 0;color:var(--muted,#98a2b3);font-size:13px;cursor:pointer;user-select:none}
+ .auth-remember input{width:16px;height:16px;margin:0;accent-color:var(--accent,#4263eb);cursor:pointer}
  details{font-size:13px;margin-top:12px}
  .auth-submit{width:100%;min-height:var(--touch-target);margin-top:18px;padding:13px;border:0;border-radius:10px;background:var(--accent,#4263eb);color:white;font:inherit;font-weight:700;cursor:pointer}
  .auth-submit:disabled{opacity:.55;cursor:not-allowed}
