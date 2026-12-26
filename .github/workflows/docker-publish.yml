@@ -29,7 +29,6 @@ jobs:
       tree: ${{ steps.plan.outputs.tree }}
       version: ${{ steps.version.outputs.value }}
       sha_tag: ${{ steps.version.outputs.sha_tag }}
-      tags: ${{ steps.plan.outputs.tags }}
       sha_exists: ${{ steps.immutable.outputs.sha_exists }}
       has_credentials: ${{ steps.plan.outputs.has_credentials }}
     steps:
@@ -147,8 +146,6 @@ jobs:
 
       - name: Export resolved publish plan
         id: plan
-        env:
-          DOCKER_TAGS: ${{ steps.meta.outputs.tags }}
         shell: bash
         run: |
           set -euo pipefail
@@ -162,9 +159,6 @@ jobs:
           {
             echo "tree=$tree"
             echo "has_credentials=$has_credentials"
-            echo "tags<<__SUBTITLEHUB_TAGS__"
-            printf '%s\n' "$DOCKER_TAGS"
-            echo "__SUBTITLEHUB_TAGS__"
           } >> "$GITHUB_OUTPUT"
 
   web:
@@ -440,13 +434,36 @@ jobs:
       SOURCE_TREE: ${{ needs.prepare.outputs.tree }}
       APP_VERSION: ${{ needs.prepare.outputs.version }}
       SHA_TAG: ${{ needs.prepare.outputs.sha_tag }}
-      PUBLISH_TAGS: ${{ needs.prepare.outputs.tags }}
       SHA_EXISTS: ${{ needs.prepare.outputs.sha_exists }}
       WEB_SHA: ${{ needs.web.outputs.web_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Resolve Docker tag policy for promotion
+        id: tag-policy
+        shell: bash
+        run: |
+          bash scripts/docker-tag-policy.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Recompute Docker tags locally (avoids cross-job secret masking)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
+        with:
+          images: wstxwd007/subtitlehub
+          flavor: |
+            latest=false
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag,enable=${{ steps.tag-policy.outputs.publish_tag_ref == 'true' }}
+            type=semver,pattern={{version}},enable=${{ steps.tag-policy.outputs.publish_version == 'true' }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.tag-policy.outputs.publish_version == 'true' }}
+            type=raw,value=${{ env.APP_VERSION }},enable=${{ startsWith(github.ref, 'refs/tags/candidate-') }}
+            type=raw,value=${{ env.SHA_TAG }}
+            type=raw,value=latest,enable=${{ steps.tag-policy.outputs.publish_latest == 'true' }}
 
       - name: Report Actions cache usage
         continue-on-error: true
@@ -622,6 +639,7 @@ jobs:
         env:
           IMAGE: wstxwd007/subtitlehub
           EXPECTED_VERSION: ${{ env.APP_VERSION }}
+          PUBLISH_TAGS: ${{ steps.meta.outputs.tags }}
         shell: bash
         run: |
           set -euo pipefail
@@ -680,6 +698,8 @@ jobs:
 
       - name: Publish summary
         if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        env:
+          PUBLISH_TAGS: ${{ steps.meta.outputs.tags }}
         shell: bash
         run: |
           {
@@ -689,5 +709,5 @@ jobs:
             echo "- Version: ${{ env.APP_VERSION }}"
             echo "- Platforms: linux/amd64, linux/arm64 (native runners, no QEMU)"
             echo "- Tags:"
-            echo "${{ env.PUBLISH_TAGS }}"
+            echo "$PUBLISH_TAGS"
           } >> "${GITHUB_STEP_SUMMARY}"

@@ -31,14 +31,17 @@ test('four pages at window boundaries, foldable width and split screen', async (
     for (const [width, height] of [[280, 715], [320, 640], [390, 844], [430, 932], [599, 900], [600, 900], [719, 995], [720, 900], [768, 1024], [834, 1194], [839, 900], [840, 900], [1024, 768], [1180, 820], [1199, 900], [1200, 900], [1280, 800], [1440, 900], [1600, 900], [1920, 1000]]) {
       await page.setViewportSize({ width, height });
       await noOverflow(page);
-      const box = await page.getByRole('navigation', { name: '主要导航' }).boundingBox();
-      expect(box).not.toBeNull();
       if (width < 600) {
-        expect(Math.round(box!.width)).toBe(width);
-        expect(Math.round(box!.y + box!.height)).toBe(height);
+        await expect.poll(async () => {
+          const box = await page.getByRole('navigation', { name: '主要导航' }).boundingBox();
+          return box ? [Math.round(box.width), Math.round(box.y + box.height)] : null;
+        }).toEqual([width, height]);
       } else {
         const expectedRail = width < 840 ? 64 : 208;
-        expect(Math.round(box!.width)).toBe(expectedRail);
+        await expect.poll(async () => {
+          const box = await page.getByRole('navigation', { name: '主要导航' }).boundingBox();
+          return box ? Math.round(box.width) : null;
+        }).toBe(expectedRail);
       }
     }
   }
