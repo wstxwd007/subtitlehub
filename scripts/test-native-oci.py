@@ -159,3 +159,39 @@ with tempfile.TemporaryDirectory() as scratch:
             assert [d["platform"]["architecture"] for d in index["manifests"] if d["platform"]["os"] == "linux"] == ["amd64", "arm64"]
             assert index["manifests"][2]["digest"] == arm_seal["digest"]
         print(name + "-rehearse", "passed")
+
+
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    for release_ver in ("0.2.28", "0.2.28-dev." + commit[:7], "0.2.28-candidate." + commit):
+        saved_version = version
+        version = release_ver
+        try:
+            source = root / ("pub-" + release_ver)
+            source.mkdir()
+            _, amd_seal = fixture(source, "amd64")
+            _, arm_seal = fixture(source, "arm64")
+            target = root / ("out-" + release_ver)
+            result = subprocess.run([
+                sys.executable, str(script), "publish",
+                "--source", str(source), "--out", str(target),
+                "--commit", commit, "--tree", tree,
+                "--version", release_ver, "--version-policy", "publish",
+                "--run", "123", "--attempt", "1", "--web-sha", web,
+            ], text=True, capture_output=True)
+            assert result.returncode == 0, result.stderr
+            meta = json.loads((target / "publish.json").read_text())
+            assert meta["amd64Digest"] == amd_seal["digest"]
+            assert meta["arm64Digest"] == arm_seal["digest"]
+            top = json.loads((target / "index.json").read_text())
+            assert len(top["manifests"]) == 1
+            ref_desc = top["manifests"][0]
+            assert ref_desc["digest"] == meta["indexDigest"]
+            assert ref_desc["annotations"]["org.opencontainers.image.ref.name"] == "publish"
+            index_blob = json.loads((target / "blobs/sha256" / ref_desc["digest"].split(":")[1]).read_text())
+            assert index_blob["annotations"]["org.opencontainers.image.version"] == release_ver
+            assert index_blob["annotations"]["org.opencontainers.image.revision"] == commit
+            assert len(index_blob["manifests"]) == 4
+            print("publish-" + release_ver, "passed")
+        finally:
+            version = saved_version

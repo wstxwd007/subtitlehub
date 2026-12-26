@@ -14,6 +14,7 @@ import time
 IMAGE = "application/vnd.oci.image.manifest.v1+json"
 INDEX = "application/vnd.oci.image.index.v1+json"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+RELEASE_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9][A-Za-z0-9.-]*)?$")
 ARCHES = ("amd64", "arm64")
 
 
@@ -65,7 +66,7 @@ class OCI:
     def close(self):
         self.archive.close()
 
-    def copy_layout(self, output, manifests):
+    def copy_layout(self, output, manifests, index_annotations=None):
         (output / "blobs/sha256").mkdir(parents=True, exist_ok=True)
         for name in self.verified:
             target = output / name
@@ -74,7 +75,10 @@ class OCI:
                     shutil.copyfileobj(stream, writer)
             require(sha256_file(target) == target.name, "copied OCI blob mismatch")
         dump(output / "oci-layout", {"imageLayoutVersion": "1.0.0"})
-        dump(output / "index.json", {"schemaVersion": 2, "mediaType": INDEX, "manifests": manifests})
+        index_doc = {"schemaVersion": 2, "mediaType": INDEX, "manifests": manifests}
+        if index_annotations:
+            index_doc["annotations"] = index_annotations
+        dump(output / "index.json", index_doc)
 
 
 def manifest_entries(archive, arch):
@@ -165,21 +169,31 @@ def verify(archive, arch, commit, version):
     return descriptor, attestations
 
 
+def validate_version(version, commit, policy):
+    if policy == "candidate":
+        require(version.endswith("-candidate." + commit), "version is not tied to exact source")
+        return
+    if version.endswith("-candidate." + commit) or version.endswith("-dev." + commit[:7]):
+        return
+    require(RELEASE_VERSION.fullmatch(version) is not None, "invalid publish version format")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("verify", "rehearse"))
+    parser.add_argument("mode", choices=("verify", "rehearse", "publish"))
     parser.add_argument("--source", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--tree", required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--version-policy", choices=("candidate", "publish"), default="candidate")
     parser.add_argument("--run", required=True)
     parser.add_argument("--attempt", required=True)
     parser.add_argument("--arch", choices=ARCHES)
     parser.add_argument("--web-sha", required=True)
     args = parser.parse_args()
     require(re.fullmatch(r"[0-9a-f]{40}", args.commit) and re.fullmatch(r"[0-9a-f]{40}", args.tree), "invalid source identity")
-    require(args.version.endswith("-candidate." + args.commit), "version is not tied to exact source")
+    validate_version(args.version, args.commit, args.version_policy)
     common = {"commit": args.commit, "tree": args.tree, "version": args.version, "run": args.run,
               "attempt": args.attempt, "webSha256": args.web_sha}
     output = args.out
@@ -196,6 +210,7 @@ def main():
         return
     require(not output.exists(), "promotion output must be empty")
     descriptors = []
+    platform_digests = {}
     images = []
     try:
         for arch in ARCHES:
@@ -210,11 +225,47 @@ def main():
             business, attestations = verify(image, arch, args.commit, args.version)
             require(evidence.get("digest") == business["digest"], "native manifest digest mismatch")
             require(evidence.get("scanDigest") == business["digest"] and evidence.get("smokeDigest") == business["digest"], "scan or smoke evidence missing")
+            platform_digests[arch] = business["digest"]
             descriptors.extend([business, *attestations])
-        for image in images:
-            image.copy_layout(output, descriptors)
-        dump(output / "rehearsal.json", {**common, "indexSha256": sha256_file(output / "index.json"),
-                                        "platforms": [d["platform"] for d in descriptors if d["platform"]["os"] == "linux"]})
+        index_annotations = {
+            "org.opencontainers.image.revision": args.commit,
+            "org.opencontainers.image.version": args.version,
+        }
+        if args.mode == "rehearse":
+            for image in images:
+                image.copy_layout(output, descriptors, index_annotations=index_annotations)
+            dump(output / "rehearsal.json", {**common, "indexSha256": sha256_file(output / "index.json"),
+                                            "platforms": [d["platform"] for d in descriptors if d["platform"]["os"] == "linux"]})
+        else:
+            multiarch_index = {
+                "schemaVersion": 2,
+                "mediaType": INDEX,
+                "manifests": descriptors,
+                "annotations": index_annotations,
+            }
+            index_bytes = (json.dumps(multiarch_index, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            index_sha = hashlib.sha256(index_bytes).hexdigest()
+            index_descriptor = {
+                "mediaType": INDEX,
+                "digest": "sha256:" + index_sha,
+                "size": len(index_bytes),
+                "annotations": {
+                    "org.opencontainers.image.ref.name": "publish",
+                    **index_annotations,
+                },
+            }
+            for image in images:
+                image.copy_layout(output, [index_descriptor])
+            index_blob = output / "blobs/sha256" / index_sha
+            index_blob.write_bytes(index_bytes)
+            require(sha256_file(index_blob) == index_sha, "written OCI index blob mismatch")
+            dump(output / "publish.json", {
+                **common,
+                "indexDigest": "sha256:" + index_sha,
+                "amd64Digest": platform_digests["amd64"],
+                "arm64Digest": platform_digests["arm64"],
+                "platforms": [d["platform"] for d in descriptors if d["platform"]["os"] == "linux"],
+            })
     finally:
         for image in images:
             image.close()

@@ -24,6 +24,10 @@ export function newestTasksFirst<T extends { started_at: string }>(items: T[]): 
   return [...items].sort((first, second) => (Date.parse(second.started_at) || 0) - (Date.parse(first.started_at) || 0));
 }
 
+export function newestDownloadsFirst<T extends { created_at: string }>(items: T[]): T[] {
+  return [...items].sort((first, second) => (Date.parse(second.created_at) || 0) - (Date.parse(first.created_at) || 0));
+}
+
 const summaryKeys: Array<keyof TaskSummary> = [
   'indexed', 'processed', 'manual_only', 'external_chinese', 'embedded_chinese',
   'missing', 'deferred', 'ignored', 'matched', 'downloaded', 'failed', 'uploaded', 'unmatched'
