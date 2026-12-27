@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.28
+
+- 新增「保持登录 30 天（重启容器不失效）」选项：勾选后将 SHA-256 会话摘要、过期时间与 CSRF Token 原子持久化至 `admin-auth.json.sessions`（`0600` 权限，不落明文 Token）；退出登录、修改密码或 CLI 重置密码时立即撤销全部持久化会话；未勾选时保持原有 12 小时内存会话。
+- 优化登录页与修改密码表单的密码管理器自动填充语义，并新增站点 `favicon.svg` / `favicon.ico` 消除 `/favicon.ico` 404。
+- 补齐下载历史多页分页前后端测试与 `TasksPage` 翻页防御性焦点/边界校验，消除 E2E 视口切换宽度过渡竞态。
+- 正式发布流水线 `docker-publish.yml` 切换为 Native 双架构（`ubuntu-24.04` amd64 + `ubuntu-24.04-arm` arm64，无 QEMU）构建、Trivy 扫描、真机烟测与无重建 OCI Index 组装推送；升级 Go 构建镜像至 `golang:1.26.12-alpine` 修复 4 项标准库高危 CVE。
+- 增强 `github-release.yml`：创建正式 GitHub Release 时自动附带源码归档、`release-metadata.json` 与 `SHA256SUMS`。
+
 ## 0.2.24
 
 - 收口失败任务证据快照：Grade、Release Fit、Identity Fit 和等级依据覆盖扫描、一键下载、fallback、时间轴拒绝及手动保存失败；不从历史 Score 构造 Grade。
