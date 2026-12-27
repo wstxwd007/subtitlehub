@@ -1377,7 +1377,9 @@ func (p *openSubtitlesProvider) do(
 		)
 	}
 	if err != nil {
-		attributes = append(attributes, "error", err.Error())
+		// Do not log err.Error(): net/url errors include the complete request URL,
+		// which may contain signed download query parameters or configured URL secrets.
+		attributes = append(attributes, "error_type", fmt.Sprintf("%T", err))
 		p.logger.Warn("OpenSubtitles HTTP", attributes...)
 	} else {
 		p.logger.Info("OpenSubtitles HTTP", attributes...)
