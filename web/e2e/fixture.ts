@@ -184,7 +184,7 @@ export async function install(page: Page, origin: string, controls: Controls, un
       return route.abort('blockedbyclient');
     };
     if (url.origin !== origin) return reject('external');
-    if (key === 'GET /' || /^GET \/assets\/index-[\w-]+\.(js|css)$/.test(key)) return route.continue();
+    if (key === 'GET /' || key === 'GET /favicon.svg' || key === 'GET /favicon.ico' || /^GET \/assets\/index-[\w-]+\.(js|css)$/.test(key)) return route.continue();
     calls.push(key);
     if (request.method() !== 'GET') {
       const headers = request.headers();

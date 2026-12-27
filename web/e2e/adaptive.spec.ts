@@ -89,7 +89,7 @@ test(hasTouch ? 'touch-sized login action and public requests' : 'login keyboard
   const unregistered: string[] = [];
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.origin === baseURL && (url.pathname === '/' || /^\/assets\/index-[\w-]+\.(js|css)$/.test(url.pathname))) return route.continue();
+    if (url.origin === baseURL && (url.pathname === '/' || url.pathname === '/favicon.svg' || url.pathname === '/favicon.ico' || /^\/assets\/index-[\w-]+\.(js|css)$/.test(url.pathname))) return route.continue();
     if (url.origin === baseURL && route.request().method() === 'GET' && url.pathname === '/api/auth/status') {
       return route.fulfill({ json: { ok: true, data: { initialized: true, authenticated: false, setup_available: false } } });
     }
@@ -103,8 +103,11 @@ test(hasTouch ? 'touch-sized login action and public requests' : 'login keyboard
     if (hasTouch) await field.tap();
     else await expect(field).toBeFocused();
     await field.fill(fixturePassword);
+    const remember = page.getByRole('checkbox', { name: /保持登录/ });
     const login = page.getByRole('button', { name: '登录', exact: true });
     if (!hasTouch) {
+      await page.keyboard.press('Tab');
+      await expect(remember).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(login).toBeFocused();
       expect(await login.evaluate(button => getComputedStyle(button).outlineStyle)).not.toBe('none');
